@@ -487,7 +487,7 @@ static void key_cb(lv_event_t *e)
     case LV_KEY_RIGHT: tab = (tab + 1) % n_tabs; sel = first = 0; filter(); break;
     case LV_KEY_ENTER: return;   /* handled on release (click_cb), so the release can't hit the menu */
     case LV_KEY_ESC: store_close(); return;
-    case LUMEN_KEY_MENU: {
+    case PAGEROS_KEY_MENU: {
         static const char *items[] = { LV_SYMBOL_REFRESH "  Refresh catalogue", LV_SYMBOL_HOME "  Back to home" };
         ui_popup_menu("Store", items, 2, store_menu_done);
         return;

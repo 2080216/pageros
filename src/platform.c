@@ -1,4 +1,4 @@
-/* Lumen platform layer: one key queue fed either by SDL (PC preview) or by
+/* PagerOS platform layer: one key queue fed either by SDL (PC preview) or by
  * evdev (device keyboard), a global hotkey hook, and the LVGL display. */
 #define _GNU_SOURCE
 #include "platform.h"
@@ -14,6 +14,17 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+
+/* PAGEROS_<name>, or the old LUMEN_<name> from before the rename. */
+static const char *env_compat(const char *name)
+{
+    char k[64];
+    snprintf(k, sizeof k, "PAGEROS_%s", name);
+    const char *v = getenv(k);
+    if (v) return v;
+    snprintf(k, sizeof k, "LUMEN_%s", name);
+    return getenv(k);
+}
 
 #if LV_USE_SDL
 #include <SDL2/SDL.h>
@@ -128,7 +139,7 @@ static uint32_t to_lv_key(int code, int mods)
     case KEY_RIGHT: case KEY_C: return LV_KEY_RIGHT;
     case KEY_ENTER: case KEY_KPENTER: case KEY_SPACE: return LV_KEY_ENTER;
     case KEY_ESC: case KEY_BACKSPACE: return LV_KEY_ESC;
-    case KEY_TAB: return LUMEN_KEY_MENU;
+    case KEY_TAB: return PAGEROS_KEY_MENU;
     case KEY_HOME: return LV_KEY_HOME;
     case KEY_END: return LV_KEY_END;
     default: break;
@@ -291,10 +302,10 @@ bool platform_init(backend_t backend, int zoom)
     g_backend = backend;
     if (backend == BACKEND_SDL) {
 #if LV_USE_SDL
-        g_disp = lv_sdl_window_create(LUMEN_W, LUMEN_H);
+        g_disp = lv_sdl_window_create(PAGEROS_W, PAGEROS_H);
         if (!g_disp) return false;
         lv_sdl_window_set_zoom(g_disp, zoom > 0 ? zoom : 3);
-        lv_sdl_window_set_title(g_disp, "Lumen preview (320x170)");
+        lv_sdl_window_set_title(g_disp, "PagerOS preview (320x170)");
         SDL_AddEventWatch(sdl_watch, NULL);
 #else
         (void)zoom;
@@ -304,7 +315,7 @@ bool platform_init(backend_t backend, int zoom)
     } else {
         lv_tick_set_cb(mono_ms);   /* the fbdev driver used to set this for us */
         /* DRM first: it skips the fbdev driver's 50 ms delay (see drm_disp.c). */
-        if (!getenv("LUMEN_FBDEV")) {
+        if (!env_compat("FBDEV")) {
             g_disp = drm_disp_create("/dev/dri/cardputer-zero-internal");
             if (!g_disp) g_disp = drm_disp_create("/dev/dri/card1");
             g_drm = g_disp != NULL;

@@ -1,6 +1,6 @@
 /* PagerOS Store page (see store.c). */
-#ifndef LUMEN_STORE_H
-#define LUMEN_STORE_H
+#ifndef PAGEROS_STORE_H
+#define PAGEROS_STORE_H
 
 #include <stdbool.h>
 

@@ -1,6 +1,6 @@
-/* Lumen app tiles. Reads .desktop entries (the same ones APPLaunch and Gh0st
+/* PagerOS app tiles. Reads .desktop entries (the same ones APPLaunch and Gh0st
  * use), resolves icons, and runs apps: GUI apps directly, Terminal=true apps
- * on a pty that Lumen feeds keystrokes into. */
+ * on a pty that PagerOS feeds keystrokes into. */
 #define _GNU_SOURCE
 #include "apps.h"
 #include "term.h"
@@ -22,12 +22,24 @@
 
 #include "lvgl.h"
 
+/* PAGEROS_<name>, or the old LUMEN_<name> from before the rename. */
+static const char *env_compat(const char *name)
+{
+    char k[64];
+    snprintf(k, sizeof k, "PAGEROS_%s", name);
+    const char *v = getenv(k);
+    if (v) return v;
+    snprintf(k, sizeof k, "LUMEN_%s", name);
+    return getenv(k);
+}
+
 #define MAX_APPS 96
 static app_t g_apps[MAX_APPS];
 static int g_n;
 
 static const char *DEFAULT_DIRS =
-    "/usr/share/APPLaunch/applications:/usr/share/lumen/applications:~/.local/share/lumen/applications";
+    "/usr/share/APPLaunch/applications:/usr/share/pageros/applications:~/.local/share/pageros/applications"
+    ":/usr/share/lumen/applications:~/.local/share/lumen/applications";
 
 int apps_count(void) { return g_n; }
 const app_t *apps_get(int i) { return (i >= 0 && i < g_n) ? &g_apps[i] : NULL; }
@@ -127,7 +139,7 @@ static int cmp_app(const void *x, const void *y)
 int apps_scan(void)
 {
     g_n = 0;
-    const char *env = getenv("LUMEN_APP_DIRS");
+    const char *env = env_compat("APP_DIRS");
     char dirs[2048];
     snprintf(dirs, sizeof dirs, "%s", env && *env ? env : DEFAULT_DIRS);
     char *save = NULL;
@@ -175,7 +187,7 @@ static lv_timer_t *g_watch;
 
 bool apps_running(void) { return g_pid > 0; }
 
-/* Environment for launched apps. Lumen hides its status bar while an app
+/* Environment for launched apps. PagerOS hides its status bar while an app
  * runs, so apps that leave room for a launcher bar (KWDriving: KV_TOP) can
  * use the whole screen. */
 static void child_env(void)
@@ -195,7 +207,7 @@ static void pty_reply(const char *buf, size_t n)
 
 /* Does any process in the app's session (forkpty makes it a session leader)
  * have the screen open directly? Apps like KWDriving's kismet-view draw on
- * /dev/fb0 while running in a terminal: then Lumen must hand the panel over. */
+ * /dev/fb0 while running in a terminal: then PagerOS must hand the panel over. */
 static bool session_uses_screen(pid_t sid)
 {
     DIR *pd = opendir("/proc");
@@ -286,9 +298,9 @@ bool apps_launch(const app_t *app, app_exit_cb_t on_exit)
     g_cur = *app;
     g_on_exit = on_exit;
 
-    bool use_term = app->terminal && (platform_backend() != BACKEND_SDL || getenv("LUMEN_PREVIEW_TERM"));
+    bool use_term = app->terminal && (platform_backend() != BACKEND_SDL || env_compat("PREVIEW_TERM"));
     if (use_term) {
-        /* Terminal app: Lumen keeps the screen and shows the app in its terminal view. */
+        /* Terminal app: PagerOS keeps the screen and shows the app in its terminal view. */
         int cols, rows;
         term_grid_size(&cols, &rows);
         struct winsize ws = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)cols };

@@ -22,7 +22,8 @@ static const builtin_t BUILTINS[] = {
 };
 #define N_BUILTIN (int)(sizeof BUILTINS / sizeof BUILTINS[0])
 
-static const char *WP_DIRS[] = { "~/.local/share/lumen/wallpapers", "/usr/share/lumen/wallpapers" };
+static const char *WP_DIRS[] = { "~/.local/share/pageros/wallpapers", "/usr/share/pageros/wallpapers",
+                                 "~/.local/share/lumen/wallpapers" /* from before the rename */ };
 
 static void expand(const char *in, char *out, size_t n)
 {
@@ -41,15 +42,15 @@ static bool has_ext(const char *p, const char *ext)
  * panel shows smooth gradients instead of bands. Done once per change. */
 static lv_obj_t *make_builtin(const builtin_t *b)
 {
-    lv_draw_buf_t *buf = lv_draw_buf_create(LUMEN_W, LUMEN_H, LV_COLOR_FORMAT_RGB565, 0);
+    lv_draw_buf_t *buf = lv_draw_buf_create(PAGEROS_W, PAGEROS_H, LV_COLOR_FORMAT_RGB565, 0);
     if (!buf) return NULL;
     static const float bayer[4][4] = { {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5} };
     float tr = (b->top >> 16) & 255, tg = (b->top >> 8) & 255, tb = b->top & 255;
     float br = (b->bottom >> 16) & 255, bg = (b->bottom >> 8) & 255, bb = b->bottom & 255;
-    for (int y = 0; y < LUMEN_H; y++) {
+    for (int y = 0; y < PAGEROS_H; y++) {
         uint16_t *row = (uint16_t *)(buf->data + y * buf->header.stride);
-        float t = (float)y / (LUMEN_H - 1);
-        for (int x = 0; x < LUMEN_W; x++) {
+        float t = (float)y / (PAGEROS_H - 1);
+        for (int x = 0; x < PAGEROS_W; x++) {
             float r = tr + (br - tr) * t, g = tg + (bg - tg) * t, bl = tb + (bb - tb) * t;
             for (int k = 0; k < 3; k++) {
                 const glow_t *gl = &b->g[k];
@@ -60,7 +61,7 @@ static lv_obj_t *make_builtin(const builtin_t *b)
                 g += ((gl->color >> 8) & 255) * f;
                 bl += (gl->color & 255) * f;
             }
-            float vx = (x - LUMEN_W / 2.0f) / (LUMEN_W / 2.0f), vy = (y - LUMEN_H / 2.0f) / (LUMEN_H / 2.0f);
+            float vx = (x - PAGEROS_W / 2.0f) / (PAGEROS_W / 2.0f), vy = (y - PAGEROS_H / 2.0f) / (PAGEROS_H / 2.0f);
             float vig = 1.0f - 0.28f * (vx * vx + vy * vy) / 2.0f;
             float d = (bayer[y & 3][x & 3] + 0.5f) / 16.0f;   /* 0..1 dither threshold */
             int R = (int)(r * vig / 255.0f * 31.0f + d), G = (int)(g * vig / 255.0f * 63.0f + d),
@@ -89,11 +90,11 @@ static lv_obj_t *make_file(const char *path)
          * so the scaling isn't redone on every redraw. */
         lv_image_header_t h;
         if (lv_image_decoder_get_info(src, &h) != LV_RESULT_OK || !h.w || !h.h) return NULL;
-        uint32_t sx = (uint32_t)LUMEN_W * 256 / h.w, sy = (uint32_t)LUMEN_H * 256 / h.h;
+        uint32_t sx = (uint32_t)PAGEROS_W * 256 / h.w, sy = (uint32_t)PAGEROS_H * 256 / h.h;
         o = lv_image_create(g_parent);
         lv_image_set_src(o, src);
         lv_image_set_scale(o, sx > sy ? sx + 1 : sy + 1);
-        lv_obj_set_size(o, LUMEN_W, LUMEN_H);
+        lv_obj_set_size(o, PAGEROS_W, PAGEROS_H);
         lv_image_set_inner_align(o, LV_IMAGE_ALIGN_CENTER);
         lv_obj_update_layout(o);
         lv_draw_buf_t *snap = lv_snapshot_take(o, LV_COLOR_FORMAT_RGB565);

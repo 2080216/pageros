@@ -6,7 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-lumen_config_t cfg = {
+pageros_config_t cfg = {
     .wallpaper = "builtin:aurora",
     .bar_autohide = 4,
     .accent = 0x2EE6C5,
@@ -16,13 +16,33 @@ static void conf_path(char *out, size_t n, int dir_only)
 {
     const char *x = getenv("XDG_CONFIG_HOME");
     const char *h = getenv("HOME");
-    if (x && *x) snprintf(out, n, "%s/lumen%s", x, dir_only ? "" : "/lumen.conf");
-    else snprintf(out, n, "%s/.config/lumen%s", h ? h : ".", dir_only ? "" : "/lumen.conf");
+    if (x && *x) snprintf(out, n, "%s/pageros%s", x, dir_only ? "" : "/pageros.conf");
+    else snprintf(out, n, "%s/.config/pageros%s", h ? h : ".", dir_only ? "" : "/pageros.conf");
+}
+
+/* Before the rename the shell was called Lumen: move ~/.config/lumen (its
+ * settings and home layout) to ~/.config/pageros the first time. */
+static void migrate_old_config(void)
+{
+    char newdir[512], olddir[512];
+    conf_path(newdir, sizeof newdir, 1);
+    snprintf(olddir, sizeof olddir, "%s", newdir);
+    char *base = strrchr(olddir, '/');
+    if (!base) return;
+    snprintf(base, sizeof olddir - (size_t)(base - olddir), "/lumen");
+    struct stat st;
+    if (stat(newdir, &st) == 0 || stat(olddir, &st) != 0) return;
+    if (rename(olddir, newdir) != 0) return;
+    char a[600], b[600];
+    snprintf(a, sizeof a, "%s/lumen.conf", newdir);
+    snprintf(b, sizeof b, "%s/pageros.conf", newdir);
+    rename(a, b);
 }
 
 void config_load(void)
 {
     char p[512];
+    migrate_old_config();
     conf_path(p, sizeof p, 0);
     FILE *f = fopen(p, "r");
     if (!f) return;
@@ -53,7 +73,7 @@ void config_save(void)
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
     FILE *f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "# Lumen settings\nwallpaper=%s\nbar_autohide=%d\naccent=#%06X\nview=%s\n",
+    fprintf(f, "# PagerOS settings\nwallpaper=%s\nbar_autohide=%d\naccent=#%06X\nview=%s\n",
             cfg.wallpaper, cfg.bar_autohide, cfg.accent & 0xFFFFFF, cfg.list_view ? "list" : "grid");
     if (fclose(f) == 0) rename(tmp, p);
 }

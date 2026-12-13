@@ -1,6 +1,6 @@
 /* PagerOS terminal screen for the Terminal tile and Terminal=true apps (see term.c). */
-#ifndef LUMEN_TERM_H
-#define LUMEN_TERM_H
+#ifndef PAGEROS_TERM_H
+#define PAGEROS_TERM_H
 
 #include <stdbool.h>
 #include <stddef.h>

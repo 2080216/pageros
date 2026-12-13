@@ -1,6 +1,6 @@
-/* Lumen: device state (battery, Wi-Fi, brightness, volume). Simulated in SDL. */
-#ifndef LUMEN_SYS_H
-#define LUMEN_SYS_H
+/* PagerOS: device state (battery, Wi-Fi, brightness, volume). Simulated in SDL. */
+#ifndef PAGEROS_SYS_H
+#define PAGEROS_SYS_H
 
 #include <stdbool.h>
 

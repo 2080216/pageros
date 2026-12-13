@@ -1,4 +1,4 @@
-/* Lumen device state. Brightness goes through /sys/class/backlight (group
+/* PagerOS device state. Brightness goes through /sys/class/backlight (group
  * video); volume through amixer on the first playback control that exists. */
 #define _GNU_SOURCE
 #include "sys.h"

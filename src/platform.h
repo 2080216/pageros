@@ -1,17 +1,17 @@
-/* Lumen: display + keyboard backends (SDL preview on a PC, fbdev + evdev on the device). */
-#ifndef LUMEN_PLATFORM_H
-#define LUMEN_PLATFORM_H
+/* PagerOS: display + keyboard backends (SDL preview on a PC, fbdev + evdev on the device). */
+#ifndef PAGEROS_PLATFORM_H
+#define PAGEROS_PLATFORM_H
 
 #include <stdbool.h>
 #include <stdint.h>
 #include "lvgl.h"
 
-#define LUMEN_W 320
-#define LUMEN_H 170
+#define PAGEROS_W 320
+#define PAGEROS_H 170
 
 /* Tab opens the options menu. LVGL treats its own Tab key (LV_KEY_NEXT) as
  * "focus next" and never delivers it, so Tab gets a code of its own. */
-#define LUMEN_KEY_MENU 0x1001
+#define PAGEROS_KEY_MENU 0x1001
 
 /* Modifier bits for hotkeys. */
 #define MOD_CTRL  0x01
@@ -28,13 +28,13 @@ backend_t platform_backend(void);
 /* The keypad indev; screens add their focus group to it. */
 lv_indev_t *platform_keypad(void);
 
-/* While an app owns the screen, Lumen stops drawing and stops feeding keys to
+/* While an app owns the screen, PagerOS stops drawing and stops feeding keys to
  * LVGL, but still watches the keyboard for global hotkeys. */
 void platform_set_suspended(bool suspended);
 bool platform_suspended(void);
 /* The CardputerZero keyboard is in use (its symbol keys send their own codes). */
 bool platform_m5_keys(void);
-/* Send keys to the raw key callback while Lumen keeps drawing (terminal apps). */
+/* Send keys to the raw key callback while PagerOS keeps drawing (terminal apps). */
 void platform_set_key_capture(bool on);
 
 /* Global hotkey handler: return true to swallow the key. Called for key-down

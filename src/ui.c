@@ -1,4 +1,4 @@
-/* Lumen UI.
+/* PagerOS UI.
  *
  * Screen, bottom to top: wallpaper, the icon view (grid or list, main screen
  * or an open folder), the settings page, the ticker strip.
@@ -14,6 +14,7 @@
 #include "term.h"
 #include "store.h"
 #include <sys/wait.h>
+#include <stdlib.h>
 
 #include <linux/input.h>
 #include <stdio.h>
@@ -31,7 +32,7 @@
 #define BAR_H 18
 #define TICKER_H 18
 #define VIEW_Y BAR_H
-#define VIEW_H (LUMEN_H - BAR_H - TICKER_H)
+#define VIEW_H (PAGEROS_H - BAR_H - TICKER_H)
 
 #define COLS 5
 #define CELL_W 60
@@ -137,7 +138,7 @@ static void autohide_tick(lv_timer_t *t)
 static void bar_create(void)
 {
     bar = plain(lv_layer_top());
-    lv_obj_set_size(bar, LUMEN_W, BAR_H);
+    lv_obj_set_size(bar, PAGEROS_W, BAR_H);
     lv_obj_set_style_bg_color(bar, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(bar, 150, 0);
     lv_obj_set_style_text_color(bar, lv_color_hex(0xF2F5F7), 0);
@@ -165,10 +166,10 @@ static void ticker_create(lv_obj_t *scr)
     lv_obj_add_style(strip, &st_glass, 0);
     lv_obj_set_style_radius(strip, 0, 0);
     lv_obj_set_style_border_side(strip, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_size(strip, LUMEN_W, TICKER_H);
+    lv_obj_set_size(strip, PAGEROS_W, TICKER_H);
     lv_obj_align(strip, LV_ALIGN_BOTTOM_MID, 0, 0);
     ticker_l = label(strip, &lv_font_montserrat_12, "");
-    lv_obj_set_width(ticker_l, LUMEN_W - 12);
+    lv_obj_set_width(ticker_l, PAGEROS_W - 12);
     lv_label_set_long_mode(ticker_l, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_anim_duration(ticker_l, lv_anim_speed_clamped(32, 300, 10000), 0);
     lv_obj_align(ticker_l, LV_ALIGN_LEFT_MID, 6, 0);
@@ -270,7 +271,7 @@ static lv_obj_t *splash, *splash_name;
 static void splash_create(void)
 {
     splash = plain(lv_layer_top());
-    lv_obj_set_size(splash, LUMEN_W, LUMEN_H);
+    lv_obj_set_size(splash, PAGEROS_W, PAGEROS_H);
     lv_obj_set_style_bg_color(splash, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(splash, LV_OPA_COVER, 0);
     splash_name = label(splash, &lv_font_montserrat_20, "");
@@ -401,7 +402,7 @@ static lv_obj_t *popup_frame(const char *title, int h)
     lv_group_set_wrap(popup_group, true);
 
     popup = plain(lv_layer_top());   /* dim the screen behind */
-    lv_obj_set_size(popup, LUMEN_W, LUMEN_H);
+    lv_obj_set_size(popup, PAGEROS_W, PAGEROS_H);
     lv_obj_set_style_bg_color(popup, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(popup, 120, 0);
     lv_obj_move_to_index(popup, 1);  /* above the status bar, below OSD/splash */
@@ -452,7 +453,7 @@ static void menu_item_key(lv_event_t *e)
     uint32_t k = lv_event_get_key(e);
     if (k == LV_KEY_DOWN) lv_group_focus_next(popup_group);
     else if (k == LV_KEY_UP) lv_group_focus_prev(popup_group);
-    else if (k == LV_KEY_ESC || k == LV_KEY_LEFT || k == LUMEN_KEY_MENU) {
+    else if (k == LV_KEY_ESC || k == LV_KEY_LEFT || k == PAGEROS_KEY_MENU) {
         pending_choice = -1;
         lv_async_call(deliver_menu, NULL);
     }
@@ -544,7 +545,7 @@ static void view_set_title(void)
     else lv_label_set_text(bar_title, "Home");
 }
 
-/* Named icons (Gh0st-style "gh0st:globe", or "lumen:<name>") -> LVGL symbols. */
+/* Named icons (Gh0st-style "gh0st:globe", or "pageros:<name>") -> LVGL symbols. */
 static const char *named_icon(const char *n)
 {
     static const struct { const char *name, *sym; } map[] = {
@@ -680,7 +681,7 @@ static void item_key(lv_event_t *e)
     if (k == LV_KEY_ESC) {
         if (moving) { moving = false; layout_save(); view_build(idx); }
         else leave_folder();
-    } else if (k == LUMEN_KEY_MENU && !moving) {   /* Tab */
+    } else if (k == PAGEROS_KEY_MENU && !moving) {   /* Tab */
         item_options(*n ? idx : -1);
     } else if (k >= 'a' && k <= 'z' && !moving && *n) {
         /* Next icon starting with that letter; repeat to cycle through matches. */
@@ -793,7 +794,7 @@ static void view_build_now(int focus_idx)
         lv_obj_set_style_pad_row(view, 3, 0);
     } else {
         lv_obj_set_flex_flow(view, LV_FLEX_FLOW_ROW_WRAP);
-        lv_obj_set_style_pad_hor(view, (LUMEN_W - COLS * CELL_W - (COLS - 1) * CELL_GAP) / 2, 0);
+        lv_obj_set_style_pad_hor(view, (PAGEROS_W - COLS * CELL_W - (COLS - 1) * CELL_GAP) / 2, 0);
         lv_obj_set_style_pad_column(view, CELL_GAP, 0);
         lv_obj_set_style_pad_row(view, CELL_GAP, 0);
     }
@@ -828,7 +829,7 @@ static void view_create(void)
     lv_obj_t *p = pages[PAGE_VIEW];
     view = lv_obj_create(p);
     lv_obj_add_style(view, &st_page, 0);
-    lv_obj_set_size(view, LUMEN_W, VIEW_H);
+    lv_obj_set_size(view, PAGEROS_W, VIEW_H);
     lv_obj_set_pos(view, 0, VIEW_Y);
     lv_obj_set_style_pad_ver(view, 4, 0);
     lv_obj_set_scroll_dir(view, LV_DIR_VER);
@@ -1038,7 +1039,7 @@ static void settings_create(void)
     lv_obj_t *p = pages[PAGE_SETTINGS];
     lv_obj_t *list = lv_obj_create(p);
     lv_obj_add_style(list, &st_page, 0);
-    lv_obj_set_size(list, LUMEN_W, VIEW_H);
+    lv_obj_set_size(list, PAGEROS_W, VIEW_H);
     lv_obj_set_pos(list, 0, VIEW_Y);
     lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(list, 4, 0);
@@ -1094,6 +1095,54 @@ static void status_tick(lv_timer_t *t)
 }
 
 /* ---- init ------------------------------------------------------------ */
+/* ---- startup: "PagerOS by Gadgets" ------------------------------------ */
+static void lv_obj_set_style_opa_cb(void *o, int32_t v) { lv_obj_set_style_opa((lv_obj_t *)o, (lv_opa_t)v, 0); }
+static void brand_done(lv_anim_t *a) { lv_obj_delete((lv_obj_t *)a->var); }
+
+static void brand_splash(void)
+{
+    if (getenv("PAGEROS_NO_SPLASH")) return;
+    lv_obj_t *b = plain(lv_layer_top());
+    lv_obj_set_size(b, PAGEROS_W, PAGEROS_H);
+    lv_obj_set_style_bg_color(b, lv_color_hex(0x07090D), 0);
+    lv_obj_set_style_bg_grad_color(b, lv_color_hex(0x161226), 0);
+    lv_obj_set_style_bg_grad_dir(b, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+
+    lv_obj_t *name = label(b, &lv_font_montserrat_40, "PagerOS");
+    lv_obj_set_style_text_color(name, lv_color_hex(cfg.accent), 0);
+    lv_obj_align(name, LV_ALIGN_CENTER, 0, -12);
+    lv_obj_t *by = label(b, &lv_font_montserrat_12, "by Gadgets");
+    lv_obj_set_style_text_color(by, lv_color_hex(0xC9D1D9), 0);
+    lv_obj_set_style_text_letter_space(by, 2, 0);
+    lv_obj_align_to(by, name, LV_ALIGN_OUT_BOTTOM_MID, 0, 2);
+    lv_obj_t *line = plain(b);
+    lv_obj_set_size(line, 0, 2);
+    lv_obj_set_style_bg_color(line, lv_color_hex(cfg.accent), 0);
+    lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+    lv_obj_align_to(line, by, LV_ALIGN_OUT_BOTTOM_MID, 0, 8);
+
+    /* accent line grows under the name, then the whole screen fades out */
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, line);
+    lv_anim_set_values(&a, 0, 120);
+    lv_anim_set_duration(&a, 700);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_exec_cb(&a, (lv_anim_exec_xcb_t)lv_obj_set_width);
+    lv_anim_start(&a);
+    lv_obj_move_foreground(b);
+
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, b);
+    lv_anim_set_values(&a, LV_OPA_COVER, LV_OPA_TRANSP);
+    lv_anim_set_delay(&a, 1300);
+    lv_anim_set_duration(&a, 350);
+    lv_anim_set_exec_cb(&a, lv_obj_set_style_opa_cb);
+    lv_anim_set_completed_cb(&a, brand_done);
+    lv_anim_start(&a);
+}
+
 void ui_init(void)
 {
     styles_init();
@@ -1106,7 +1155,7 @@ void ui_init(void)
         lv_group_set_wrap(groups[i], false);
         pages[i] = lv_obj_create(scr);
         lv_obj_add_style(pages[i], &st_page, 0);
-        lv_obj_set_size(pages[i], LUMEN_W, LUMEN_H);
+        lv_obj_set_size(pages[i], PAGEROS_W, PAGEROS_H);
         lv_obj_remove_flag(pages[i], LV_OBJ_FLAG_SCROLLABLE);
         if (i != PAGE_VIEW) lv_obj_add_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
     }
@@ -1126,6 +1175,7 @@ void ui_init(void)
     lv_label_set_text(ticker_l, TICKER_HINTS);
     status_tick(NULL);
     lv_timer_create(status_tick, 1000, NULL);
+    brand_splash();
 }
 
 /* ---- for the Store page -------------------------------------------------- */

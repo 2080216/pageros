@@ -1,5 +1,5 @@
-/* Lumen home layout: the order of icons on the main screen, and folders.
- * Saved as ~/.config/lumen/layout.conf:
+/* PagerOS home layout: the order of icons on the main screen, and folders.
+ * Saved as ~/.config/pageros/layout.conf:
  *     app frostube
  *     folder Recon
  *      app exrecon        <- leading space: inside the folder above
@@ -11,8 +11,8 @@
  * appear); missing apps are dropped. The first time, every app already on the
  * device except the built-in Terminal is hidden: PagerOS starts clean and the
  * Store page shows them. */
-#ifndef LUMEN_LAYOUT_H
-#define LUMEN_LAYOUT_H
+#ifndef PAGEROS_LAYOUT_H
+#define PAGEROS_LAYOUT_H
 
 #include <stdbool.h>
 

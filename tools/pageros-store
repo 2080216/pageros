@@ -26,7 +26,7 @@ import urllib.request
 
 REGISTRY_URL = os.environ.get("PAGEROS_REGISTRY", "https://cardputerzero.github.io/generated/registry.json")
 CACHE = os.path.join(os.path.expanduser("~"), ".cache", "pageros", "store")
-APP_DIRS = ["/usr/share/APPLaunch/applications", "/usr/share/lumen/applications",
+APP_DIRS = ["/usr/share/APPLaunch/applications", "/usr/share/pageros/applications",
             "/usr/share/pageros/applications"]
 DPKG_INFO = "/var/lib/dpkg/info"
 

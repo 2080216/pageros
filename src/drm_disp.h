@@ -1,7 +1,7 @@
-/* Lumen DRM display backend: draws into a DRM dumb buffer and flushes changed
+/* PagerOS DRM display backend: draws into a DRM dumb buffer and flushes changed
  * rectangles with DIRTYFB, bypassing the fbdev 50 ms deferred-I/O delay. */
-#ifndef LUMEN_DRM_DISP_H
-#define LUMEN_DRM_DISP_H
+#ifndef PAGEROS_DRM_DISP_H
+#define PAGEROS_DRM_DISP_H
 
 #include <stdbool.h>
 #include "lvgl.h"

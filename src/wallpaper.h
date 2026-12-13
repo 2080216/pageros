@@ -1,6 +1,6 @@
-/* Lumen wallpapers: built-in gradients, PNG/JPG images, animated GIFs. */
-#ifndef LUMEN_WALLPAPER_H
-#define LUMEN_WALLPAPER_H
+/* PagerOS wallpapers: built-in gradients, PNG/JPG images, animated GIFs. */
+#ifndef PAGEROS_WALLPAPER_H
+#define PAGEROS_WALLPAPER_H
 
 #include "lvgl.h"
 
@@ -12,7 +12,7 @@ void wallpaper_set(const char *spec);
 void wallpaper_pause(bool paused);
 
 /* Choices for the settings page: built-ins first, then files found in
- * ~/.local/share/lumen/wallpapers and /usr/share/lumen/wallpapers. */
+ * ~/.local/share/pageros/wallpapers and /usr/share/pageros/wallpapers. */
 int wallpaper_list(char specs[][300], int max);
 /* Short display name for a spec. */
 const char *wallpaper_label(const char *spec);

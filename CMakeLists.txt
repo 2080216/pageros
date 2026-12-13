@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
-project(lumen C)
+project(pageros C)
 
-# LUMEN_SDL=ON: PC preview build (needs SDL2). OFF: device build (fbdev + evdev).
-option(LUMEN_SDL "Build the SDL preview instead of the device binary" OFF)
+# PAGEROS_SDL=ON: PC preview build (needs SDL2). OFF: device build (fbdev + evdev).
+option(PAGEROS_SDL "Build the SDL preview instead of the device binary" OFF)
 
 set(CMAKE_C_STANDARD 11)
 if(NOT CMAKE_BUILD_TYPE)
@@ -16,19 +16,19 @@ set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "" FORCE)
 set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "" FORCE)
 add_subdirectory(lib/lvgl)
 
-if(LUMEN_SDL)
+if(PAGEROS_SDL)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(SDL2 REQUIRED sdl2)
-  target_compile_definitions(lvgl PUBLIC LUMEN_SDL=1)
+  target_compile_definitions(lvgl PUBLIC PAGEROS_SDL=1)
   target_include_directories(lvgl PUBLIC ${SDL2_INCLUDE_DIRS})
 endif()
 target_include_directories(lvgl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
 
-add_executable(lumen
+add_executable(pageros
   src/main.c src/platform.c src/sys.c src/apps.c src/config.c src/layout.c src/wallpaper.c src/ui.c src/drm_disp.c src/term.c src/font_term.c src/store.c)
-target_compile_options(lumen PRIVATE -Wall -Wextra -Wno-unused-parameter)
-target_link_libraries(lumen PRIVATE lvgl m util)
-if(LUMEN_SDL)
-  target_link_libraries(lumen PRIVATE ${SDL2_LIBRARIES})
+target_compile_options(pageros PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_link_libraries(pageros PRIVATE lvgl m util)
+if(PAGEROS_SDL)
+  target_link_libraries(pageros PRIVATE ${SDL2_LIBRARIES})
 endif()

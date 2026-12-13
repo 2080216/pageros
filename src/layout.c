@@ -13,8 +13,8 @@ layout_t layout;
 static void path(char *out, size_t n)
 {
     const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
-    if (x && *x) snprintf(out, n, "%s/lumen/layout.conf", x);
-    else snprintf(out, n, "%s/.config/lumen/layout.conf", h ? h : ".");
+    if (x && *x) snprintf(out, n, "%s/pageros/layout.conf", x);
+    else snprintf(out, n, "%s/.config/pageros/layout.conf", h ? h : ".");
 }
 
 static bool app_installed(const char *id)
@@ -193,7 +193,7 @@ void layout_save(void)
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
     FILE *fp = fopen(tmp, "w");
     if (!fp) return;
-    fprintf(fp, "# Lumen home layout (order of icons; indented lines are inside the folder above)\n");
+    fprintf(fp, "# PagerOS home layout (order of icons; indented lines are inside the folder above)\n");
     for (int i = 0; i < layout.n; i++) {
         const item_t *it = &layout.items[i];
         if (it->kind == ITEM_APP) fprintf(fp, "app %s\n", it->id);

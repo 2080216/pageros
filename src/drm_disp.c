@@ -1,4 +1,4 @@
-/* Lumen DRM display backend (no libdrm, kernel uapi only).
+/* PagerOS DRM display backend (no libdrm, kernel uapi only).
  *
  * Why: writes through /dev/fb0 go through the kernel's fbdev "deferred I/O",
  * which on the stock CardputerZero panel driver waits HZ/20 (50 ms) before
@@ -6,7 +6,7 @@
  * buffer and calling DIRTYFB with the changed rectangles makes the driver send
  * them over SPI right away.
  *
- * While an app runs, Lumen closes the device so the app (or the kernel's
+ * While an app runs, PagerOS closes the device so the app (or the kernel's
  * fbdev console) gets the panel back; it reopens and redraws afterwards. */
 #define _GNU_SOURCE
 #include "drm_disp.h"
@@ -23,6 +23,17 @@
 
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
+
+/* PAGEROS_<name>, or the old LUMEN_<name> from before the rename. */
+static const char *env_compat(const char *name)
+{
+    char k[64];
+    snprintf(k, sizeof k, "PAGEROS_%s", name);
+    const char *v = getenv(k);
+    if (v) return v;
+    snprintf(k, sizeof k, "LUMEN_%s", name);
+    return getenv(k);
+}
 
 static struct {
     char path[128];
@@ -175,7 +186,7 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *a, uint8_t *px)
 lv_display_t *drm_disp_create(const char *path)
 {
     snprintf(g.path, sizeof g.path, "%s", path);
-    g.stats = getenv("LUMEN_STATS") != NULL;
+    g.stats = env_compat("STATS") != NULL;
     if (!drm_open()) return NULL;
     lv_display_t *disp = lv_display_create(g.w, g.h);
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
@@ -189,7 +200,7 @@ lv_display_t *drm_disp_create(const char *path)
 }
 
 /* Before handing over, copy our current frame into the fbdev shadow buffer.
- * When Lumen drops the display the kernel restores fbdev, and apps that draw
+ * When PagerOS drops the display the kernel restores fbdev, and apps that draw
  * via /dev/fb0 take a moment to start: without this the panel shows whatever
  * the previous app left there. */
 static void seed_fbdev(void)

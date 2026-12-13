@@ -1,8 +1,8 @@
-/* Lumen: a launcher shell for the M5Stack CardputerZero.
+/* PagerOS: a launcher shell for the M5Stack CardputerZero.
  *
- *   lumen                      run on the device (fbdev + keyboard)
- *   lumen --sdl [--zoom N]     preview window on a PC
- *   lumen ... --script "wait:500,key:enter,shot:/tmp/a.ppm,quit"
+ *   pageros                      run on the device (fbdev + keyboard)
+ *   pageros --sdl [--zoom N]     preview window on a PC
+ *   pageros ... --script "wait:500,key:enter,shot:/tmp/a.ppm,quit"
  *       scripted keys and screenshots for testing. Keys: up down left right
  *       enter esc tab, a-z, 0-9, ; . , /, ctrl+X, alt+X.
  */
@@ -128,7 +128,7 @@ int main(int argc, char **argv)
     lv_init();
     config_load();
     sys_init(be == BACKEND_SDL);
-    if (!platform_init(be, zoom)) { fprintf(stderr, "lumen: display init failed\n"); return 1; }
+    if (!platform_init(be, zoom)) { fprintf(stderr, "pageros: display init failed\n"); return 1; }
     platform_set_hotkey_cb(ui_hotkey);
     platform_set_raw_key_cb(apps_forward_key);
     ui_init();

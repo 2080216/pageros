@@ -1,6 +1,6 @@
-/* Lumen UI: home, app carousel, settings, status bar, brightness/volume OSD. */
-#ifndef LUMEN_UI_H
-#define LUMEN_UI_H
+/* PagerOS UI: home, app carousel, settings, status bar, brightness/volume OSD. */
+#ifndef PAGEROS_UI_H
+#define PAGEROS_UI_H
 
 #include <stdbool.h>
 
