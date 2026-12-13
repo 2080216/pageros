@@ -1157,5 +1157,10 @@ void ui_apps_changed(void)
 
 void ui_store_closed(void)
 {
-    show_page(PAGE_VIEW);
+    /* The Store sits on top of the home page (it isn't a page itself), so
+     * show_page() would see no change: hand the keyboard back directly. */
+    if (cur_page != PAGE_VIEW) show_page(PAGE_VIEW);
+    lv_indev_set_group(platform_keypad(), groups[PAGE_VIEW]);
+    if (!lv_group_get_focused(groups[PAGE_VIEW])) lv_group_focus_next(groups[PAGE_VIEW]);
+    view_set_title();
 }
