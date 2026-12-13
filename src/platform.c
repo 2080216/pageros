@@ -2,12 +2,15 @@
  * evdev (device keyboard), a global hotkey hook, and the LVGL display. */
 #define _GNU_SOURCE
 #include "platform.h"
+#include "drm_disp.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <stdio.h>
+#include <time.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -44,6 +47,14 @@ static backend_t g_backend;
 static lv_display_t *g_disp;
 static lv_indev_t *g_keypad;
 static bool g_suspended;
+static bool g_drm;   /* device display is DRM (else fbdev) */
+
+static uint32_t mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
 static hotkey_cb_t g_hotkey;
 static raw_key_cb_t g_raw;
 static int g_mods;
@@ -64,6 +75,10 @@ void platform_set_suspended(bool s)
     if (s == g_suspended) return;
     g_suspended = s;
     lv_display_enable_invalidation(g_disp, !s);
+    if (g_drm) {
+        if (s) drm_disp_release();   /* hand the panel to the app */
+        else if (!drm_disp_reacquire()) LV_LOG_WARN("drm: couldn't take the display back");
+    }
     if (!s) {
         kq_head = kq_tail = 0; /* drop keys typed into the app */
         lv_obj_invalidate(lv_screen_active());
@@ -282,9 +297,19 @@ bool platform_init(backend_t backend, int zoom)
         return false;
 #endif
     } else {
-        g_disp = lv_linux_fbdev_create();
-        if (!g_disp) return false;
-        lv_linux_fbdev_set_file(g_disp, "/dev/fb0");
+        lv_tick_set_cb(mono_ms);   /* the fbdev driver used to set this for us */
+        /* DRM first: it skips the fbdev driver's 50 ms delay (see drm_disp.c). */
+        if (!getenv("LUMEN_FBDEV")) {
+            g_disp = drm_disp_create("/dev/dri/cardputer-zero-internal");
+            if (!g_disp) g_disp = drm_disp_create("/dev/dri/card1");
+            g_drm = g_disp != NULL;
+        }
+        if (!g_disp) {
+            LV_LOG_USER("display: using /dev/fb0");
+            g_disp = lv_linux_fbdev_create();
+            if (!g_disp) return false;
+            lv_linux_fbdev_set_file(g_disp, "/dev/fb0");
+        }
         evdev_open_all();
         if (!kbd_n) LV_LOG_WARN("no keyboard found in /dev/input");
     }

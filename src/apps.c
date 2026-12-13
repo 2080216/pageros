@@ -186,6 +186,7 @@ bool apps_launch(const app_t *app, app_exit_cb_t on_exit)
     g_cur = *app;
     g_on_exit = on_exit;
 
+    platform_set_suspended(true);   /* release the display before the app opens it */
     if (platform_backend() == BACKEND_SDL) {
         /* Preview: don't run device apps on the PC. Pretend it ran for 1.5 s. */
         LV_LOG_USER("preview: would run '%s'%s", app->exec, app->terminal ? " (terminal)" : "");
@@ -210,9 +211,12 @@ bool apps_launch(const app_t *app, app_exit_cb_t on_exit)
             _exit(127);
         }
     }
-    if (g_pid < 0) { g_pid = 0; if (g_pty >= 0) { close(g_pty); g_pty = -1; } return false; }
-
-    platform_set_suspended(true);
+    if (g_pid < 0) {
+        g_pid = 0;
+        if (g_pty >= 0) { close(g_pty); g_pty = -1; }
+        platform_set_suspended(false);
+        return false;
+    }
     g_watch = lv_timer_create(watch_cb, 50, NULL);
     return true;
 }
