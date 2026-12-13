@@ -6,7 +6,9 @@ terminal grid. Letters come from DejaVu Sans Mono at 10 px; box drawing,
 block elements and braille are drawn by hand so they meet their neighbours
 exactly (fonts' versions are taller than a 11 px cell and would break up).
 
-    python3 tools/mkfont.py [path/to/DejaVuSansMono.ttf]
+    python3 tools/mkfont.py                    # small: 6x11 cell, src/font_term.c
+    python3 tools/mkfont.py --large            # large: 8x14 cell, src/font_term_large.c
+    python3 tools/mkfont.py --font path/to/DejaVuSansMono.ttf
 """
 import os
 import sys
@@ -14,11 +16,13 @@ import unicodedata
 
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 6, 11          # cell
-BASE = 8              # baseline row from the top (3 rows of descent below)
-SIZE = 10
-FONT = sys.argv[1] if len(sys.argv) > 1 else "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "font_term.c")
+LARGE = "--large" in sys.argv
+W, H = (8, 14) if LARGE else (6, 11)   # cell
+BASE = 11 if LARGE else 8              # baseline row from the top (3 rows of descent below)
+SIZE = 13 if LARGE else 10
+NAME = "font_term_large" if LARGE else "font_term"
+FONT = sys.argv[sys.argv.index("--font") + 1] if "--font" in sys.argv else "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", NAME + ".c")
 
 RANGES = [
     (0x20, 0x7E),      # ASCII
@@ -43,7 +47,7 @@ def text_glyph(cp):
     return im.crop((0, 3, W, 3 + H))
 
 
-CX, CY = 2, 5   # where lines meet in the cell
+CX, CY = W // 2 - 1, H // 2 - 1   # where lines meet in the cell
 
 
 def box_glyph(cp):
@@ -125,9 +129,10 @@ def braille_glyph(cp):
     px = im.load()
     # dots 1-8 -> (col, row); 2 columns x 4 rows
     pos = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3)]
+    sx = W // 2
     for i, (c, r) in enumerate(pos):
         if bits & (1 << i):
-            x, y = 1 + c * 3, 1 + r * 3 - (1 if r == 3 else 0)
+            x, y = 1 + c * sx, 1 + round(r * (H - 3) / 3)   # 4 rows spread over the cell
             for dx in (0, 1):
                 for dy in (0, 1):
                     if 0 <= x + dx < W and 0 <= y + dy < H: px[x + dx, y + dy] = 255
@@ -183,7 +188,7 @@ lines += ["};", "",
           f"    .kern_dsc = NULL, .kern_scale = 0, .cmap_num = {len(cmaps)}, .bpp = 4,",
           "    .kern_classes = 0, .bitmap_format = 0,",
           "};", "",
-          "const lv_font_t font_term = {",
+          f"const lv_font_t {NAME} = {{",
           "    .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,",
           "    .get_glyph_bitmap = lv_font_get_bitmap_fmt_txt,",
           f"    .line_height = {H}, .base_line = {H - BASE},",

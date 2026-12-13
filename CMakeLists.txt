@@ -26,7 +26,7 @@ target_include_directories(lvgl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
 
 add_executable(pageros
-  src/main.c src/platform.c src/sys.c src/apps.c src/config.c src/layout.c src/wallpaper.c src/ui.c src/drm_disp.c src/term.c src/font_term.c src/store.c)
+  src/main.c src/platform.c src/sys.c src/apps.c src/config.c src/layout.c src/wallpaper.c src/ui.c src/drm_disp.c src/term.c src/font_term.c src/font_term_large.c src/store.c)
 target_compile_options(pageros PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(pageros PRIVATE lvgl m util)
 if(PAGEROS_SDL)

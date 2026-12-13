@@ -326,6 +326,7 @@ static void launch(const app_t *a)
     lv_refr_now(NULL);  /* paint it before the app takes the screen */
     wallpaper_pause(true);
     launch_tick = lv_tick_get();
+    term_set_large(cfg.term_large);
     apps_set_accent(cfg.accent);
     if (!apps_launch(a, on_app_exit)) {
         lv_obj_add_flag(splash, LV_OBJ_FLAG_HIDDEN);
@@ -975,7 +976,7 @@ static void item_options(int idx)
 }
 
 /* ---- settings -------------------------------------------------------- */
-enum { S_VIEW, S_WALLPAPER, S_BAR, S_ACCENT, S_RESCAN, S_BACK, S_N };
+enum { S_VIEW, S_WALLPAPER, S_BAR, S_ACCENT, S_TERM, S_RESCAN, S_BACK, S_N };
 static lv_obj_t *set_val[S_N];
 
 static const int BAR_CHOICES[] = { 0, 2, 4, 8, 15 };
@@ -990,6 +991,7 @@ static void settings_refresh(void)
     else lv_label_set_text_fmt(set_val[S_BAR], "Hide after %ds", cfg.bar_autohide);
     lv_label_set_text(set_val[S_ACCENT], LV_SYMBOL_STOP);
     lv_obj_set_style_text_color(set_val[S_ACCENT], lv_color_hex(cfg.accent), 0);
+    lv_label_set_text(set_val[S_TERM], cfg.term_large ? "Large" : "Small");
     lv_label_set_text_fmt(set_val[S_RESCAN], "%d apps", apps_count());
 }
 
@@ -1013,6 +1015,9 @@ static void settings_change(int row, int dir)
         for (int i = 0; i < NA(ACCENTS); i++) if (ACCENTS[i] == cfg.accent) cur = i;
         cfg.accent = ACCENTS[(cur + dir + NA(ACCENTS)) % NA(ACCENTS)];
         accent_apply();
+    } else if (row == S_TERM) {
+        cfg.term_large = !cfg.term_large;
+        term_set_large(cfg.term_large);
     } else if (row == S_RESCAN) {
         apps_scan();
         layout_load();
@@ -1053,7 +1058,7 @@ static void settings_create(void)
     lv_obj_set_style_pad_ver(list, 5, 0);
     lv_obj_set_style_pad_hor(list, 8, 0);   /* room for the focus outline */
     lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
-    static const char *names[S_N] = { "Layout", "Wallpaper", "Status bar", "Accent colour", "Rescan apps", "Back" };
+    static const char *names[S_N] = { "Layout", "Wallpaper", "Status bar", "Accent colour", "Terminal text", "Rescan apps", "Back" };
     for (int i = 0; i < S_N; i++) {
         lv_obj_t *row = plain(list);
         lv_obj_add_style(row, &st_glass, 0);

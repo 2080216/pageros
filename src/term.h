@@ -13,6 +13,8 @@
 typedef void (*term_write_cb_t)(const char *buf, size_t n);
 
 /* Grid size the terminal will use on this display (for the pty's window size). */
+/* Large (8x14 cells) or small (6x11) text; applies from the next term_open. */
+void term_set_large(bool large);
 void term_grid_size(int *cols, int *rows);
 void term_open(const char *title, uint32_t accent, term_write_cb_t reply_cb);
 void term_feed(const char *buf, size_t n);

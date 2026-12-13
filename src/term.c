@@ -18,9 +18,11 @@
 #include <time.h>
 
 LV_FONT_DECLARE(font_term)
+LV_FONT_DECLARE(font_term_large)
 
-#define FW 6
-#define FH 11
+/* Cell size follows the chosen text size (term_set_large). */
+static int FW = 8, FH = 14;
+static const lv_font_t *TFONT = &font_term_large;
 #define HDR 16
 #define SB_N 500
 #define DEF 0x100   /* default colour */
@@ -184,7 +186,7 @@ static uint16_t to_font(uint32_t ch)
     if (ch == 0x23BC || ch == 0x23BD) return '_';
     if (ch > 0xFFFF) return '?';
     lv_font_glyph_dsc_t g;
-    if (lv_font_get_glyph_dsc(&font_term, &g, ch, 0) && g.adv_w) return (uint16_t)ch;
+    if (lv_font_get_glyph_dsc(TFONT, &g, ch, 0) && g.adv_w) return (uint16_t)ch;
     if (ch == 0x2264) return '<';
     if (ch == 0x2265) return '>';
     if (ch >= 0x2500 && ch <= 0x257F) return '+';
@@ -463,7 +465,7 @@ static void draw_cb(lv_event_t *e)
             buf[n] = 0;
             if (any) {
                 lv_draw_label_dsc_init(&ld);
-                ld.font = &font_term;
+                ld.font = TFONT;
                 ld.color = lv_color_hex(fg);
                 ld.opa = (c0->attr & A_DIM) ? LV_OPA_60 : LV_OPA_COVER;
                 ld.text = buf;
@@ -530,6 +532,14 @@ static void blink_restart(void)
 }
 
 /* ---- public ---------------------------------------------------------------- */
+void term_set_large(bool large)
+{
+    if (T.obj) return;   /* takes effect at the next open */
+    TFONT = large ? &font_term_large : &font_term;
+    FW = large ? 8 : 6;
+    FH = large ? 14 : 11;
+}
+
 void term_grid_size(int *cols, int *rows)
 {
     lv_display_t *d = lv_display_get_default();

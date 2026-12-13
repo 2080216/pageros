@@ -10,6 +10,7 @@ pageros_config_t cfg = {
     .wallpaper = "builtin:aurora",
     .bar_autohide = 4,
     .accent = 0x2EE6C5,
+    .term_large = 1,
 };
 
 static void conf_path(char *out, size_t n, int dir_only)
@@ -55,6 +56,7 @@ void config_load(void)
         if (!strcmp(line, "wallpaper")) snprintf(cfg.wallpaper, sizeof cfg.wallpaper, "%s", v);
         else if (!strcmp(line, "bar_autohide")) cfg.bar_autohide = atoi(v);
         else if (!strcmp(line, "view")) cfg.list_view = !strcmp(v, "list");
+        else if (!strcmp(line, "term_text")) cfg.term_large = strcmp(v, "small") != 0;
         else if (!strcmp(line, "accent")) cfg.accent = (unsigned)strtoul(v[0] == '#' ? v + 1 : v, NULL, 16);
     }
     fclose(f);
@@ -73,7 +75,8 @@ void config_save(void)
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
     FILE *f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "# PagerOS settings\nwallpaper=%s\nbar_autohide=%d\naccent=#%06X\nview=%s\n",
-            cfg.wallpaper, cfg.bar_autohide, cfg.accent & 0xFFFFFF, cfg.list_view ? "list" : "grid");
+    fprintf(f, "# PagerOS settings\nwallpaper=%s\nbar_autohide=%d\naccent=#%06X\nview=%s\nterm_text=%s\n",
+            cfg.wallpaper, cfg.bar_autohide, cfg.accent & 0xFFFFFF, cfg.list_view ? "list" : "grid",
+            cfg.term_large ? "large" : "small");
     if (fclose(f) == 0) rename(tmp, p);
 }
