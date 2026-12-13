@@ -302,6 +302,13 @@ static void on_app_exit(const app_t *app, int status)
     }
     lv_obj_add_flag(splash, LV_OBJ_FLAG_HIDDEN);
     wallpaper_pause(false);
+    /* Something may have been installed or removed meanwhile (e.g. from the
+     * Terminal): pick up new tiles. Cheap, and new apps land on the home screen. */
+    {
+        int before = apps_count();
+        apps_scan();
+        if (apps_count() != before) ui_apps_changed();
+    }
     /* An app that dies at once with an error usually couldn't start: say so. */
     bool failed = status < 0 || (WIFEXITED(status) && WEXITSTATUS(status) != 0);
     if (failed && lv_tick_elaps(launch_tick) < 4000) {
