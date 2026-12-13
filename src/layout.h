@@ -4,7 +4,13 @@
  *     folder Recon
  *      app exrecon        <- leading space: inside the folder above
  *     settings
- * Apps that aren't listed are added at the end; missing apps are dropped. */
+ *     store
+ *     hide m5-music       <- installed but kept off the home screen
+ *     clean               <- first-run clean-up done
+ * Apps that aren't listed or hidden are added at the end (so apps you install
+ * appear); missing apps are dropped. The first time, every app already on the
+ * device except the built-in Terminal is hidden: PagerOS starts clean and the
+ * Store page shows them. */
 #ifndef LUMEN_LAYOUT_H
 #define LUMEN_LAYOUT_H
 
@@ -13,7 +19,8 @@
 #define LAYOUT_MAX_ITEMS 128
 #define LAYOUT_MAX_FOLDERS 24
 
-typedef enum { ITEM_APP, ITEM_FOLDER, ITEM_SETTINGS } item_kind_t;
+typedef enum { ITEM_APP, ITEM_FOLDER, ITEM_SETTINGS, ITEM_STORE } item_kind_t;
+#define LAYOUT_MAX_HIDDEN 512
 
 typedef struct {
     item_kind_t kind;
@@ -31,6 +38,8 @@ typedef struct {
     int n;
     folder_t folders[LAYOUT_MAX_FOLDERS];
     int nfolders;
+    char hidden[LAYOUT_MAX_HIDDEN][96];   /* installed apps kept off the home screen */
+    int nhidden;
 } layout_t;
 
 extern layout_t layout;
@@ -51,5 +60,8 @@ folder_t *layout_new_folder(const char *name, int after);
 bool layout_rename_folder(folder_t *f, const char *name);
 /* Delete a folder: its apps go back to the main screen where the folder was. */
 void layout_remove_folder(folder_t *f);
+bool layout_is_hidden(const char *id);
+/* Hide an app (removed from home/folders) or show it (added to the end of home). */
+void layout_set_hidden(const char *id, bool hidden);
 
 #endif

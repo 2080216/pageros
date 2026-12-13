@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""PagerOS store helper: the CardputerZero app catalogue for the Store page.
+
+    pageros-store sync            download the catalogue, then index
+    pageros-store index           rebuild the index from the cached catalogue
+    pageros-store install UUID    download, check sha256, install with apt
+    pageros-store remove PACKAGE  uninstall with apt
+
+Files (in ~/.cache/pageros/store):
+    registry.json   the catalogue as downloaded
+    index.tsv       one app per line, for PagerOS:
+                    uuid package title category version size installed summary
+    owners.tsv      launcher id -> package, for every installed .desktop tile
+    desc/UUID.txt   description shown on the Details screen
+
+The catalogue is M5's public one (the same the stock App Store uses).
+"""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+REGISTRY_URL = os.environ.get("PAGEROS_REGISTRY", "https://cardputerzero.github.io/generated/registry.json")
+CACHE = os.path.join(os.path.expanduser("~"), ".cache", "pageros", "store")
+APP_DIRS = ["/usr/share/APPLaunch/applications", "/usr/share/lumen/applications",
+            "/usr/share/pageros/applications"]
+DPKG_INFO = "/var/lib/dpkg/info"
+
+C = {"b": "\033[1m", "g": "\033[32m", "y": "\033[33m", "r": "\033[31m", "c": "\033[36m", "d": "\033[2m", "0": "\033[0m"}
+
+
+def say(msg, col="0"):
+    print(f"{C[col]}{msg}{C['0']}", flush=True)
+
+
+def clean(s):
+    return " ".join(("" if s is None else str(s)).replace("\t", " ").split())
+
+
+def atomic_write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def load_registry():
+    with open(os.path.join(CACHE, "registry.json"), encoding="utf-8") as f:
+        return json.load(f)["apps"]
+
+
+def installed_packages():
+    out = subprocess.run(["dpkg-query", "-W", "-f=${Package}\t${db:Status-Abbrev}\n"],
+                         capture_output=True, text=True).stdout
+    return {p for p, st in (l.split("\t", 1) for l in out.splitlines() if "\t" in l) if st.startswith("ii")}
+
+
+def desktop_owners():
+    """launcher id (desktop file name without .desktop) -> package"""
+    owners = {}
+    try:
+        names = os.listdir(DPKG_INFO)
+    except OSError:
+        return owners
+    for n in names:
+        if not n.endswith(".list"):
+            continue
+        pkg = n[:-5].split(":")[0]
+        try:
+            with open(os.path.join(DPKG_INFO, n), encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
+                    if line.endswith(".desktop") and os.path.dirname(line) in APP_DIRS:
+                        owners[os.path.basename(line)[:-8]] = pkg
+        except OSError:
+            pass
+    return owners
+
+
+def index():
+    apps = load_registry()
+    inst = installed_packages()
+    rows = []
+    os.makedirs(os.path.join(CACHE, "desc"), exist_ok=True)
+    for a in apps:
+        d = a.get("download") or {}
+        if d.get("type") != "deb" or not a.get("uuid"):
+            continue
+        pkg = d.get("package", "")
+        cat = (a.get("categories") or ["Other"])[0]
+        rows.append("\t".join(clean(x) for x in (
+            a["uuid"], pkg, a.get("title") or pkg, cat, a.get("version", ""), d.get("size", 0),
+            1 if pkg in inst else 0, a.get("summary", ""))))
+        desc = (a.get("description") or a.get("summary") or "").replace("\r\n", "\n")
+        perms = [k.replace("_", " ") for k, v in (a.get("permissions") or {}).items() if v]
+        meta = [f"Version {a.get('version', '?')}", f"License {a.get('license', '?')}"]
+        if (a.get("author") or {}).get("display_name"):
+            meta.append(f"By {a['author']['display_name']}")
+        if perms:
+            meta.append("Uses: " + ", ".join(perms))
+        if a.get("source_repo"):
+            meta.append(a["source_repo"])
+        atomic_write(os.path.join(CACHE, "desc", a["uuid"] + ".txt"), desc.strip() + "\n\n" + "\n".join(meta) + "\n")
+    rows.sort(key=lambda r: r.split("\t")[2].lower())
+    atomic_write(os.path.join(CACHE, "index.tsv"), "\n".join(rows) + "\n")
+    atomic_write(os.path.join(CACHE, "owners.tsv"),
+                 "".join(f"{k}\t{v}\n" for k, v in sorted(desktop_owners().items())))
+    return len(rows)
+
+
+def fetch(url, dest, show=False):
+    req = urllib.request.Request(url, headers={"User-Agent": "pageros-store/1"})
+    tmp = dest + ".part"
+    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        got, last = 0, 0.0
+        while True:
+            b = r.read(65536)
+            if not b:
+                break
+            f.write(b)
+            got += len(b)
+            if show and time.time() - last > 0.25:
+                last = time.time()
+                if total:
+                    n = got * 30 // total
+                    print(f"\r  [{'#' * n}{'.' * (30 - n)}] {got * 100 // total:3d}%", end="", flush=True)
+                else:
+                    print(f"\r  {got // 1024} KB", end="", flush=True)
+    if show:
+        print(f"\r  [{'#' * 30}] 100%", flush=True)
+    os.replace(tmp, dest)
+
+
+def sync():
+    os.makedirs(CACHE, exist_ok=True)
+    fetch(REGISTRY_URL, os.path.join(CACHE, "registry.json"))
+    n = index()
+    print(f"{n} apps")
+
+
+def wait_key():
+    try:
+        input(f"\n{C['d']}Press Enter to go back{C['0']}")
+    except EOFError:
+        pass
+
+
+def install(uuid):
+    app = next((a for a in load_registry() if a.get("uuid") == uuid), None)
+    if not app:
+        say("That app isn't in the catalogue any more.", "r")
+        wait_key()
+        return 1
+    d = app["download"]
+    name = app.get("title") or d["package"]
+    say(f"Installing {name} {app.get('version', '')}", "b")
+    say(f"{clean(app.get('summary', ''))}", "d")
+    if app.get("risk_flags"):
+        say("Store notes: " + ", ".join(map(str, app["risk_flags"])), "y")
+    print()
+    debs = os.path.join(CACHE, "debs")
+    os.makedirs(debs, exist_ok=True)
+    path = os.path.join(debs, os.path.basename(d["url"]))
+    try:
+        say(f"Downloading {d.get('size', 0) / 1e6:.1f} MB", "c")
+        fetch(d["url"], path, show=True)
+    except Exception as e:  # noqa: BLE001 - show any network error to the user
+        say(f"Download failed: {e}", "r")
+        wait_key()
+        return 1
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    if d.get("sha256") and h.hexdigest() != d["sha256"].lower():
+        os.remove(path)
+        say("Checksum doesn't match the catalogue: not installing.", "r")
+        wait_key()
+        return 1
+    say("Checksum OK", "g")
+    say("Installing (sudo may ask for your password)", "c")
+    r = subprocess.run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", path]).returncode
+    index()
+    if r == 0:
+        say(f"\n{name} installed. It's on your home screen.", "g")
+    else:
+        say(f"\nInstall failed (apt exit code {r}).", "r")
+    wait_key()
+    return r
+
+
+def remove(pkg):
+    say(f"Uninstalling {pkg}", "b")
+    say("(sudo may ask for your password)", "d")
+    r = subprocess.run(["sudo", "apt-get", "remove", "-y", pkg]).returncode
+    index()
+    say("\nRemoved." if r == 0 else f"\nUninstall failed (apt exit code {r}).", "g" if r == 0 else "r")
+    wait_key()
+    return r
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 2
+    cmd = sys.argv[1]
+    if cmd == "sync":
+        sync()
+    elif cmd == "index":
+        print(index(), "apps")
+    elif cmd == "install" and len(sys.argv) == 3:
+        return install(sys.argv[2])
+    elif cmd == "remove" and len(sys.argv) == 3:
+        return remove(sys.argv[2])
+    else:
+        print(__doc__)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)

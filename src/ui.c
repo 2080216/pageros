@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #include "ui.h"
 #include "term.h"
+#include "store.h"
 #include <sys/wait.h>
 
 #include <linux/input.h>
@@ -286,8 +287,18 @@ static void splash_create(void)
 
 static uint32_t launch_tick;
 
+static void (*run_done)(int status);
+
 static void on_app_exit(const app_t *app, int status)
 {
+    if (run_done) {   /* a command from ui_run_terminal (store install etc.) */
+        void (*cb)(int) = run_done;
+        run_done = NULL;
+        lv_obj_add_flag(splash, LV_OBJ_FLAG_HIDDEN);
+        wallpaper_pause(false);
+        cb(status);
+        return;
+    }
     lv_obj_add_flag(splash, LV_OBJ_FLAG_HIDDEN);
     wallpaper_pause(false);
     /* An app that dies at once with an error usually couldn't start: say so. */
@@ -556,6 +567,7 @@ static const char *named_icon(const char *n)
 static const char *item_name(const item_t *it)
 {
     if (it->kind == ITEM_SETTINGS) return "Settings";
+    if (it->kind == ITEM_STORE) return "Store";
     if (it->kind == ITEM_FOLDER) return it->id;
     const app_t *a = apps_find(it->id);
     return a ? a->name : it->id;
@@ -582,6 +594,7 @@ static void fill_icon(lv_obj_t *box, const item_t *it, int size)
         }
     }
     if (it->kind == ITEM_SETTINGS) sym = LV_SYMBOL_SETTINGS;
+    else if (it->kind == ITEM_STORE) sym = LV_SYMBOL_DOWNLOAD;
     else if (it->kind == ITEM_FOLDER) sym = LV_SYMBOL_DIRECTORY;
     else if (a && !strcmp(a->icon_name, "pageros:terminal")) {
         /* the built-in terminal: an accent ">_" prompt on a dark tile */
@@ -618,6 +631,7 @@ static void item_click(lv_event_t *e)
     if (idx >= *n) return;
     item_t it = items[idx];
     if (it.kind == ITEM_SETTINGS) open_settings();
+    else if (it.kind == ITEM_STORE) store_open();
     else if (it.kind == ITEM_FOLDER) {
         snprintf(view_folder, sizeof view_folder, "%s", it.id);
         view_build(0);
@@ -825,7 +839,7 @@ static void view_create(void)
 /* ---- options menu (Tab) ----------------------------------------------- */
 static int opt_idx;
 static int opt_actions[8];
-enum { A_MOVE, A_ADD_TO_FOLDER, A_TO_MAIN, A_NEW_FOLDER, A_RENAME, A_REMOVE_FOLDER };
+enum { A_MOVE, A_ADD_TO_FOLDER, A_TO_MAIN, A_NEW_FOLDER, A_RENAME, A_REMOVE_FOLDER, A_HIDE };
 static char pick_names[LAYOUT_MAX_FOLDERS + 1][48];
 
 static void new_folder_named(const char *name)
@@ -906,6 +920,14 @@ static void options_done(int choice)
     case A_RENAME:
         popup_text("Rename folder", items[opt_idx].id, rename_done);
         break;
+    case A_HIDE: {
+        char id[96];
+        snprintf(id, sizeof id, "%s", items[opt_idx].id);
+        layout_set_hidden(id, true);
+        view_build(opt_idx > 0 ? opt_idx - 1 : 0);
+        ui_ticker_set("Hidden. Store > Installed shows it again");
+        break;
+    }
     case A_REMOVE_FOLDER: {
         folder_t *f = layout_folder(items[opt_idx].id);
         if (f) {
@@ -938,6 +960,8 @@ static void item_options(int idx)
         if (items[idx].kind == ITEM_APP) OPT(A_ADD_TO_FOLDER, LV_SYMBOL_DIRECTORY "  Add to folder...");
         OPT(A_NEW_FOLDER, LV_SYMBOL_PLUS "  New folder...");
     }
+    if (items[idx].kind == ITEM_APP && strcmp(items[idx].id, "pageros-terminal"))
+        OPT(A_HIDE, LV_SYMBOL_EYE_CLOSE "  Hide from home");
 #undef OPT
     popup_menu(item_name(&items[idx]), labels, k, options_done);
 }
@@ -1102,4 +1126,36 @@ void ui_init(void)
     lv_label_set_text(ticker_l, TICKER_HINTS);
     status_tick(NULL);
     lv_timer_create(status_tick, 1000, NULL);
+}
+
+/* ---- for the Store page -------------------------------------------------- */
+uint32_t ui_accent(void) { return cfg.accent; }
+void ui_set_title(const char *t) { lv_label_set_text(bar_title, t); }
+void ui_popup_menu(const char *title, const char *const *items, int n, void (*cb)(int)) { popup_menu(title, items, n, cb); }
+void ui_launch(const app_t *a) { launch(a); }
+
+void ui_run_terminal(const char *title, const char *cmd, void (*done)(int status))
+{
+    app_t a;
+    memset(&a, 0, sizeof a);
+    snprintf(a.id, sizeof a.id, "pageros-run");
+    snprintf(a.name, sizeof a.name, "%s", title);
+    snprintf(a.exec, sizeof a.exec, "%s", cmd);
+    a.terminal = true;
+    run_done = done;
+    launch(&a);
+    if (!apps_running()) run_done = NULL;   /* launch failed */
+}
+
+void ui_apps_changed(void)
+{
+    apps_scan();
+    layout_load();
+    view_build(0);
+    if (store_is_open()) ui_set_title("Store");
+}
+
+void ui_store_closed(void)
+{
+    show_page(PAGE_VIEW);
 }

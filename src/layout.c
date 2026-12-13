@@ -33,6 +33,18 @@ static bool app_placed(const char *id)
     return false;
 }
 
+bool layout_is_hidden(const char *id)
+{
+    for (int i = 0; i < layout.nhidden; i++) if (!strcmp(layout.hidden[i], id)) return true;
+    return false;
+}
+
+static void hide_add(const char *id)
+{
+    if (layout_is_hidden(id) || layout.nhidden >= LAYOUT_MAX_HIDDEN) return;
+    snprintf(layout.hidden[layout.nhidden++], sizeof layout.hidden[0], "%s", id);
+}
+
 static void push(item_t *list, int *n, item_kind_t k, const char *id)
 {
     if (*n >= LAYOUT_MAX_ITEMS) return;
@@ -60,7 +72,7 @@ void layout_load(void)
     char p[512];
     path(p, sizeof p);
     FILE *fp = fopen(p, "r");
-    bool have_settings = false;
+    bool have_settings = false, have_store = false, clean = false;
     if (fp) {
         char line[256];
         folder_t *cur = NULL;
@@ -79,6 +91,13 @@ void layout_load(void)
                 if (!app_installed(id) || app_placed(id)) continue;
                 if (inside && cur) push(cur->items, &cur->n, ITEM_APP, id);
                 else push(layout.items, &layout.n, ITEM_APP, id);
+            } else if (!strncmp(s, "hide ", 5)) {
+                hide_add(s + 5);
+            } else if (!strcmp(s, "clean")) {
+                clean = true;
+            } else if (!strcmp(s, "store") && !have_store) {
+                have_store = true;
+                push(layout.items, &layout.n, ITEM_STORE, "store");
             } else if (!strcmp(s, "settings") && !have_settings) {
                 have_settings = true;
                 push(layout.items, &layout.n, ITEM_SETTINGS, "settings");
@@ -86,10 +105,69 @@ void layout_load(void)
         }
         fclose(fp);
     }
-    /* Newly installed apps go at the end of the main screen. */
-    for (int i = 0; i < apps_count(); i++)
-        if (!app_placed(apps_get(i)->id)) push(layout.items, &layout.n, ITEM_APP, apps_get(i)->id);
+    if (!clean) {
+        /* First PagerOS start: begin with a clean home screen. Everything
+         * already installed is hidden (the Store page lists it) except the
+         * built-in Terminal; folders from an older layout are dropped. */
+        int n = layout.n;
+        layout.n = 0;
+        layout.nfolders = 0;
+        (void)n;
+        for (int i = 0; i < apps_count(); i++)
+            if (strcmp(apps_get(i)->id, "pageros-terminal")) hide_add(apps_get(i)->id);
+        push(layout.items, &layout.n, ITEM_APP, "pageros-terminal");
+        push(layout.items, &layout.n, ITEM_STORE, "store");
+        push(layout.items, &layout.n, ITEM_SETTINGS, "settings");
+        have_store = have_settings = true;
+    }
+    /* Newly installed apps go at the end of the main screen, unless hidden. */
+    for (int i = 0; i < apps_count(); i++) {
+        const char *id = apps_get(i)->id;
+        if (!app_placed(id) && !layout_is_hidden(id)) push(layout.items, &layout.n, ITEM_APP, id);
+    }
+    if (!have_store) push(layout.items, &layout.n, ITEM_STORE, "store");
     if (!have_settings) push(layout.items, &layout.n, ITEM_SETTINGS, "settings");
+    if (!clean) layout_save();
+}
+
+static bool remove_from(item_t *list, int *n, const char *id)
+{
+    for (int i = 0; i < *n; i++)
+        if (list[i].kind == ITEM_APP && !strcmp(list[i].id, id)) {
+            memmove(&list[i], &list[i + 1], sizeof(item_t) * (size_t)(*n - i - 1));
+            (*n)--;
+            return true;
+        }
+    return false;
+}
+
+void layout_set_hidden(const char *id, bool hidden)
+{
+    if (hidden) {
+        if (!remove_from(layout.items, &layout.n, id))
+            for (int f = 0; f < layout.nfolders; f++)
+                if (remove_from(layout.folders[f].items, &layout.folders[f].n, id)) break;
+        hide_add(id);
+    } else {
+        for (int i = 0; i < layout.nhidden; i++)
+            if (!strcmp(layout.hidden[i], id)) {
+                memmove(layout.hidden[i], layout.hidden[i + 1], sizeof layout.hidden[0] * (size_t)(layout.nhidden - i - 1));
+                layout.nhidden--;
+                break;
+            }
+        if (!app_placed(id) && app_installed(id)) {
+            /* new tiles go before the Store/Settings tiles at the end */
+            int at = layout.n;
+            while (at > 0 && (layout.items[at - 1].kind == ITEM_SETTINGS || layout.items[at - 1].kind == ITEM_STORE)) at--;
+            if (layout.n < LAYOUT_MAX_ITEMS) {
+                memmove(&layout.items[at + 1], &layout.items[at], sizeof(item_t) * (size_t)(layout.n - at));
+                layout.items[at].kind = ITEM_APP;
+                snprintf(layout.items[at].id, sizeof layout.items[at].id, "%s", id);
+                layout.n++;
+            }
+        }
+    }
+    layout_save();
 }
 
 void layout_save(void)
@@ -112,12 +190,16 @@ void layout_save(void)
         const item_t *it = &layout.items[i];
         if (it->kind == ITEM_APP) fprintf(fp, "app %s\n", it->id);
         else if (it->kind == ITEM_SETTINGS) fprintf(fp, "settings\n");
+        else if (it->kind == ITEM_STORE) fprintf(fp, "store\n");
         else {
             folder_t *f = layout_folder(it->id);
             fprintf(fp, "folder %s\n", it->id);
             if (f) for (int j = 0; j < f->n; j++) fprintf(fp, " app %s\n", f->items[j].id);
         }
     }
+    for (int i = 0; i < layout.nhidden; i++)
+        if (app_installed(layout.hidden[i])) fprintf(fp, "hide %s\n", layout.hidden[i]);
+    fprintf(fp, "clean\n");
     if (fclose(fp) == 0) rename(tmp, p);
 }
 
