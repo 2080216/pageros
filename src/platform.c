@@ -70,8 +70,9 @@ void platform_set_suspended(bool s)
     }
 }
 
-/* Translate a Linux key code to an LVGL key. The CardputerZero prints arrows
- * on ; . , / so those navigate too (the shell has no text entry fields). */
+/* Translate a Linux key code to an LVGL key. The CardputerZero has no arrow
+ * key codes: its arrow keys send F (up), X (down), Z (left), C (right), so
+ * outside text fields those letters navigate. */
 static uint32_t text_char(int code, int mods)
 {
     bool sh = mods & MOD_SHIFT;
@@ -102,10 +103,10 @@ static uint32_t to_lv_key(int code, int mods)
 {
     if (g_text) return text_char(code, mods);
     switch (code) {
-    case KEY_UP: case KEY_SEMICOLON: return LV_KEY_UP;
-    case KEY_DOWN: case KEY_DOT: return LV_KEY_DOWN;
-    case KEY_LEFT: case KEY_COMMA: return LV_KEY_LEFT;
-    case KEY_RIGHT: case KEY_SLASH: return LV_KEY_RIGHT;
+    case KEY_UP: case KEY_F: return LV_KEY_UP;
+    case KEY_DOWN: case KEY_X: return LV_KEY_DOWN;
+    case KEY_LEFT: case KEY_Z: return LV_KEY_LEFT;
+    case KEY_RIGHT: case KEY_C: return LV_KEY_RIGHT;
     case KEY_ENTER: case KEY_KPENTER: case KEY_SPACE: return LV_KEY_ENTER;
     case KEY_ESC: case KEY_BACKSPACE: return LV_KEY_ESC;
     case KEY_TAB: return LUMEN_KEY_MENU;
@@ -132,7 +133,7 @@ static int mod_bit(int code)
     case KEY_LEFTCTRL: case KEY_RIGHTCTRL: return MOD_CTRL;
     case KEY_LEFTALT: case KEY_RIGHTALT: return MOD_ALT;
     case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: return MOD_SHIFT;
-    case KEY_FN: return MOD_FN;
+    case KEY_FN: case KEY_DVD: return MOD_FN;   /* the CardputerZero's Fn key sends KEY_DVD */
     default: return 0;
     }
 }

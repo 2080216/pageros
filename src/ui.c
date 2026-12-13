@@ -241,8 +241,8 @@ static void osd_create(void)
 
 bool ui_hotkey(int code, int mods)
 {
-    bool up = code == KEY_UP || code == KEY_SEMICOLON;
-    bool down = code == KEY_DOWN || code == KEY_DOT;
+    bool up = code == KEY_UP || code == KEY_F;      /* CardputerZero: arrow up = F */
+    bool down = code == KEY_DOWN || code == KEY_X;  /* arrow down = X */
     bool ctrl = mods & MOD_CTRL, alt = mods & MOD_ALT;
 
     if (code == KEY_VOLUMEUP || (ctrl && up))   { int v = sys_volume_step(5);  osd_show(LV_SYMBOL_VOLUME_MAX, v); return true; }
