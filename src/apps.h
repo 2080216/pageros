@@ -3,6 +3,7 @@
 #define LUMEN_APPS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef struct {
     char id[96];        /* file name without .desktop */
@@ -26,6 +27,10 @@ bool apps_launch(const app_t *app, app_exit_cb_t on_exit);
 bool apps_running(void);
 
 /* Key forwarding for terminal apps while they run (Linux key code, value, mods). */
+/* Accent colour for the terminal screen. */
+void apps_set_accent(uint32_t rgb);
+/* CardputerZero symbol key code -> character, 0 if not one. */
+char apps_m5_symbol(int code);
 /* Ask the running app to quit (SIGTERM, then SIGKILL after 3 s). */
 void apps_stop(void);
 void apps_forward_key(int code, int value, int mods);

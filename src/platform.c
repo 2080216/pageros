@@ -47,7 +47,8 @@ static backend_t g_backend;
 static lv_display_t *g_disp;
 static lv_indev_t *g_keypad;
 static bool g_suspended;
-static bool g_drm;   /* device display is DRM (else fbdev) */
+static bool g_drm;
+static bool g_m5_keys;   /* CardputerZero keyboard: symbols have their own codes */   /* device display is DRM (else fbdev) */
 
 static uint32_t mono_ms(void)
 {
@@ -66,6 +67,7 @@ void platform_set_text_mode(bool on) { g_text = on; }
 backend_t platform_backend(void) { return g_backend; }
 lv_indev_t *platform_keypad(void) { return g_keypad; }
 bool platform_suspended(void) { return g_suspended; }
+bool platform_m5_keys(void) { return g_m5_keys; }
 static bool g_capture;
 void platform_set_key_capture(bool on) { g_capture = on; kq_head = kq_tail = 0; }
 void platform_set_hotkey_cb(hotkey_cb_t cb) { g_hotkey = cb; }
@@ -223,6 +225,7 @@ static void evdev_open_all(void)
             char name[128] = "?";
             ioctl(fd, EVIOCGNAME(sizeof name), name);
             LV_LOG_USER("keyboard: %s (%s)", path, name);
+            if (strstr(name, "tca8418")) g_m5_keys = true;
             kbd_fd[kbd_n++] = fd;
         } else {
             close(fd);

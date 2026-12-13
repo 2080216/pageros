@@ -152,6 +152,16 @@ int apps_scan(void)
         }
         closedir(dp);
     }
+    /* Built-in Terminal tile (unless a .desktop file with the same id overrides it). */
+    if (!apps_find("pageros-terminal") && g_n < MAX_APPS) {
+        app_t t = {0};
+        snprintf(t.id, sizeof t.id, "pageros-terminal");
+        snprintf(t.name, sizeof t.name, "Terminal");
+        snprintf(t.exec, sizeof t.exec, "cd && exec \"${SHELL:-/bin/bash}\" -l");
+        snprintf(t.icon_name, sizeof t.icon_name, "pageros:terminal");
+        t.terminal = true;
+        g_apps[g_n++] = t;
+    }
     qsort(g_apps, g_n, sizeof g_apps[0], cmp_app);
     return g_n;
 }
@@ -165,7 +175,18 @@ static lv_timer_t *g_watch;
 
 bool apps_running(void) { return g_pid > 0; }
 
-static uint32_t g_kill_at;   /* tick when to SIGKILL after a stop request, 0 = none */
+/* Environment for launched apps. Lumen hides its status bar while an app
+ * runs, so apps that leave room for a launcher bar (KWDriving: KV_TOP) can
+ * use the whole screen. */
+static void child_env(void)
+{
+    setenv("KV_TOP", "0", 1);
+    setenv("PAGEROS", "1", 1);
+}
+
+static uint32_t g_kill_at;
+static uint32_t g_accent = 0x2EE6C5;
+void apps_set_accent(uint32_t rgb) { g_accent = rgb; }   /* tick when to SIGKILL after a stop request, 0 = none */
 
 static void pty_reply(const char *buf, size_t n)
 {
@@ -268,19 +289,22 @@ bool apps_launch(const app_t *app, app_exit_cb_t on_exit)
     bool use_term = app->terminal && (platform_backend() != BACKEND_SDL || getenv("LUMEN_PREVIEW_TERM"));
     if (use_term) {
         /* Terminal app: Lumen keeps the screen and shows the app in its terminal view. */
-        lv_display_t *d = lv_display_get_default();
-        int cols = term_cols_for(lv_display_get_horizontal_resolution(d));
-        int rows = term_rows_for(lv_display_get_vertical_resolution(d));
+        int cols, rows;
+        term_grid_size(&cols, &rows);
         struct winsize ws = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)cols };
         g_pid = forkpty(&g_pty, NULL, NULL, &ws);
         if (g_pid == 0) {
-            setenv("TERM", "linux", 1);
+            setenv("TERM", "xterm-256color", 1);
+            setenv("COLORTERM", "256color", 1);
+            const char *lang = getenv("LANG");
+            if (!lang || !strstr(lang, "UTF-8")) setenv("LANG", "C.UTF-8", 1);
+            child_env();
             execl("/bin/sh", "sh", "-c", g_cur.exec, (char *)NULL);
             _exit(127);
         }
         if (g_pid > 0) {
             fcntl(g_pty, F_SETFL, fcntl(g_pty, F_GETFL) | O_NONBLOCK);
-            term_open(cols, rows, pty_reply);
+            term_open(g_cur.name, g_accent, pty_reply);
             g_handed_over = false;
             g_scan_tick = lv_tick_get();
             platform_set_key_capture(true);
@@ -304,6 +328,7 @@ bool apps_launch(const app_t *app, app_exit_cb_t on_exit)
             setsid();
             int nul = open("/dev/null", O_RDWR);
             if (nul >= 0) { dup2(nul, 0); if (nul > 2) close(nul); }
+            child_env();
             execl("/bin/sh", "sh", "-c", g_cur.exec, (char *)NULL);
             _exit(127);
         }
@@ -318,41 +343,103 @@ bool apps_launch(const app_t *app, app_exit_cb_t on_exit)
     return true;
 }
 
-/* Keystrokes for a terminal app: Linux key code -> bytes on the pty. */
+/* Keystrokes for a terminal app: Linux key code -> bytes on the pty.
+ *
+ * The CardputerZero has no arrow, F or Delete keys, so in a terminal:
+ *   Fn+F / Fn+X / Fn+Z / Fn+C   arrows up / down / left / right
+ *   Fn+Shift+Z / Fn+Shift+C     Home / End
+ *   Fn+Shift+F / Fn+Shift+X     scroll back / forward through history
+ *   Fn+1 .. Fn+0                F1 .. F10
+ *   Fn+Backspace                Delete
+ * Its symbol keys send their own key codes (M5's keymap), handled below. */
+static const struct { int code; char ch; } M5_SYMS[] = {
+    {26,'!'},{27,'@'},{39,'#'},{40,'$'},{41,'%'},{43,'^'},{51,'&'},{52,'*'},{53,'('},{94,')'},
+    {55,'~'},{69,'`'},{70,'_'},{71,'-'},{72,'+'},{73,'='},{74,'['},{75,']'},{76,'{'},{77,'}'},
+    {79,';'},{80,':'},{81,'\''},{82,'"'},{83,'<'},{85,'>'},{86,'\\'},{89,'|'},
+    {90,','},{91,'.'},{92,'/'},{93,'?'},
+};
+
+char apps_m5_symbol(int code)
+{
+    for (size_t i = 0; i < sizeof M5_SYMS / sizeof M5_SYMS[0]; i++)
+        if (M5_SYMS[i].code == code) return M5_SYMS[i].ch;
+    return 0;
+}
+
+static void pty_put(const char *s) { if (g_pty >= 0) { ssize_t w = write(g_pty, s, strlen(s)); (void)w; } }
+
 void apps_forward_key(int code, int value, int mods)
 {
     if (g_pty < 0 || value == 0) return;
+    bool fn = mods & MOD_FN, shift = mods & MOD_SHIFT, ctrl = mods & MOD_CTRL, alt = mods & MOD_ALT;
+
+    if (fn && shift && (code == KEY_F || code == KEY_UP)) { term_scroll(term_page()); return; }
+    if (fn && shift && (code == KEY_X || code == KEY_DOWN)) { term_scroll(-term_page()); return; }
+    if (code == KEY_PAGEUP && shift) { term_scroll(term_page()); return; }
+    if (code == KEY_PAGEDOWN && shift) { term_scroll(-term_page()); return; }
+    term_scroll_reset();
+    term_key_activity();
+
+    char buf[16] = {0};
     const char *seq = NULL;
-    char one[2] = {0, 0};
-    switch (code) {
-    case KEY_UP: seq = "\x1b[A"; break;
-    case KEY_DOWN: seq = "\x1b[B"; break;
-    case KEY_RIGHT: seq = "\x1b[C"; break;
-    case KEY_LEFT: seq = "\x1b[D"; break;
+    char ss3 = term_app_cursor() ? 'O' : '[';
+
+    int arrow = 0;
+    if (fn && shift && code == KEY_Z) seq = "\x1b[H";
+    else if (fn && shift && code == KEY_C) seq = "\x1b[F";
+    else if (code == KEY_UP || (fn && code == KEY_F)) arrow = 'A';
+    else if (code == KEY_DOWN || (fn && code == KEY_X)) arrow = 'B';
+    else if (code == KEY_RIGHT || (fn && code == KEY_C)) arrow = 'C';
+    else if (code == KEY_LEFT || (fn && code == KEY_Z)) arrow = 'D';
+    if (arrow) {
+        if (ctrl) snprintf(buf, sizeof buf, "\x1b[1;5%c", arrow);   /* word jump */
+        else snprintf(buf, sizeof buf, "\x1b%c%c", ss3, arrow);
+        seq = buf;
+    }
+
+    static const int fkeys[10] = {KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6,KEY_7,KEY_8,KEY_9,KEY_0};
+    static const char *fseq[10] = {"\x1bOP","\x1bOQ","\x1bOR","\x1bOS","\x1b[15~","\x1b[17~",
+                                   "\x1b[18~","\x1b[19~","\x1b[20~","\x1b[21~"};
+    if (!seq && fn) for (int i = 0; i < 10; i++) if (code == fkeys[i]) seq = fseq[i];
+    if (!seq && code >= KEY_F1 && code <= KEY_F10) seq = fseq[code - KEY_F1];
+
+    if (!seq) switch (code) {
     case KEY_ENTER: case KEY_KPENTER: seq = "\r"; break;
     case KEY_ESC: seq = "\x1b"; break;
-    case KEY_BACKSPACE: seq = "\x7f"; break;
-    case KEY_TAB: seq = "\t"; break;
+    case KEY_BACKSPACE: seq = fn ? "\x1b[3~" : "\x7f"; break;
+    case KEY_DELETE: seq = "\x1b[3~"; break;
+    case KEY_HOME: seq = "\x1b[H"; break;
+    case KEY_END: seq = "\x1b[F"; break;
+    case KEY_PAGEUP: seq = "\x1b[5~"; break;
+    case KEY_PAGEDOWN: seq = "\x1b[6~"; break;
+    case KEY_INSERT: seq = "\x1b[2~"; break;
+    case KEY_TAB: seq = shift ? "\x1b[Z" : "\t"; break;
     case KEY_SPACE: seq = " "; break;
     default: break;
     }
+
     if (!seq) {
-        static const char *lo = "abcdefghijklmnopqrstuvwxyz";
+        char ch = 0;
         static const int az[] = {KEY_A,KEY_B,KEY_C,KEY_D,KEY_E,KEY_F,KEY_G,KEY_H,KEY_I,KEY_J,
             KEY_K,KEY_L,KEY_M,KEY_N,KEY_O,KEY_P,KEY_Q,KEY_R,KEY_S,KEY_T,KEY_U,KEY_V,KEY_W,KEY_X,KEY_Y,KEY_Z};
-        for (int i = 0; i < 26; i++) if (az[i] == code) {
-            one[0] = (mods & MOD_CTRL) ? (char)(i + 1) : (mods & MOD_SHIFT) ? (char)(lo[i] - 32) : lo[i];
+        for (int i = 0; i < 26; i++) if (az[i] == code)
+            ch = ctrl ? (char)(i + 1) : shift ? (char)('A' + i) : (char)('a' + i);
+        if (!ch && platform_m5_keys()) ch = apps_m5_symbol(code);
+        if (!ch) {
+            static const struct { int c; char n, s; } sym[] = {
+                {KEY_1,'1','!'},{KEY_2,'2','@'},{KEY_3,'3','#'},{KEY_4,'4','$'},{KEY_5,'5','%'},
+                {KEY_6,'6','^'},{KEY_7,'7','&'},{KEY_8,'8','*'},{KEY_9,'9','('},{KEY_0,'0',')'},
+                {KEY_MINUS,'-','_'},{KEY_EQUAL,'=','+'},{KEY_SEMICOLON,';',':'},{KEY_APOSTROPHE,'\'','"'},
+                {KEY_COMMA,',','<'},{KEY_DOT,'.','>'},{KEY_SLASH,'/','?'},{KEY_LEFTBRACE,'[','{'},
+                {KEY_RIGHTBRACE,']','}'},{KEY_BACKSLASH,'\\','|'},{KEY_GRAVE,'`','~'},
+            };
+            for (size_t i = 0; i < sizeof sym / sizeof sym[0]; i++)
+                if (sym[i].c == code) ch = shift ? sym[i].s : sym[i].n;
         }
-        static const struct { int c; char n, s; } sym[] = {
-            {KEY_1,'1','!'},{KEY_2,'2','@'},{KEY_3,'3','#'},{KEY_4,'4','$'},{KEY_5,'5','%'},
-            {KEY_6,'6','^'},{KEY_7,'7','&'},{KEY_8,'8','*'},{KEY_9,'9','('},{KEY_0,'0',')'},
-            {KEY_MINUS,'-','_'},{KEY_EQUAL,'=','+'},{KEY_SEMICOLON,';',':'},{KEY_APOSTROPHE,'\'','"'},
-            {KEY_COMMA,',','<'},{KEY_DOT,'.','>'},{KEY_SLASH,'/','?'},{KEY_LEFTBRACE,'[','{'},
-            {KEY_RIGHTBRACE,']','}'},{KEY_BACKSLASH,'\\','|'},{KEY_GRAVE,'`','~'},
-        };
-        for (size_t i = 0; i < sizeof sym / sizeof sym[0]; i++)
-            if (sym[i].c == code) one[0] = (mods & MOD_SHIFT) ? sym[i].s : sym[i].n;
-        if (one[0]) seq = one;
+        if (ctrl && ch == '\\') ch = 0x1c;
+        if (ch) { buf[0] = ch; buf[1] = 0; seq = buf; }
     }
-    if (seq) { ssize_t w = write(g_pty, seq, strlen(seq)); (void)w; }
+    if (!seq) return;
+    if (alt && seq[0] != 0x1b) pty_put("\x1b");   /* Alt+key = Meta */
+    pty_put(seq);
 }

@@ -11,6 +11,7 @@
  */
 #define _GNU_SOURCE
 #include "ui.h"
+#include "term.h"
 #include <sys/wait.h>
 
 #include <linux/input.h>
@@ -244,7 +245,8 @@ bool ui_hotkey(int code, int mods)
 {
     bool up = code == KEY_UP || code == KEY_F;      /* CardputerZero: arrow up = F */
     bool down = code == KEY_DOWN || code == KEY_X;  /* arrow down = X */
-    bool ctrl = mods & MOD_CTRL, alt = mods & MOD_ALT;
+    /* In the terminal, Ctrl+letters belong to the app: the Ctrl hotkeys need Fn there. */
+    bool ctrl = (mods & MOD_CTRL) && (!term_is_open() || (mods & MOD_FN)), alt = mods & MOD_ALT;
 
     /* Fn+Esc: force-quit the running app (in case it hangs or has no exit key). */
     if (code == KEY_ESC && (mods & MOD_FN) && apps_running()) { apps_stop(); return true; }
@@ -305,6 +307,7 @@ static void launch(const app_t *a)
     lv_refr_now(NULL);  /* paint it before the app takes the screen */
     wallpaper_pause(true);
     launch_tick = lv_tick_get();
+    apps_set_accent(cfg.accent);
     if (!apps_launch(a, on_app_exit)) {
         lv_obj_add_flag(splash, LV_OBJ_FLAG_HIDDEN);
         wallpaper_pause(false);
@@ -580,6 +583,15 @@ static void fill_icon(lv_obj_t *box, const item_t *it, int size)
     }
     if (it->kind == ITEM_SETTINGS) sym = LV_SYMBOL_SETTINGS;
     else if (it->kind == ITEM_FOLDER) sym = LV_SYMBOL_DIRECTORY;
+    else if (a && !strcmp(a->icon_name, "pageros:terminal")) {
+        /* the built-in terminal: an accent ">_" prompt on a dark tile */
+        LV_FONT_DECLARE(font_term)
+        lv_obj_set_style_bg_color(box, lv_color_hex(0x0B0E14), 0);
+        lv_obj_t *l = label(box, size > 30 ? &lv_font_montserrat_20 : &font_term, ">_");
+        lv_obj_add_style(l, &st_accent_text, 0);
+        lv_obj_center(l);
+        return;
+    }
     else if (a && a->icon_name[0]) sym = named_icon(a->icon_name);
     char letter[8];
     if (!sym) {
