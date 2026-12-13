@@ -1,0 +1,9 @@
+[Unit]
+Description=Stop the boot logo so PagerOS can drive the display
+
+[Service]
+Type=oneshot
+# fb_load (M5's boot logo) keeps the LCD open until it sees the stock launcher,
+# which PagerOS replaces. Stop it, then clear PagerOS's request.
+ExecStart=-/bin/systemctl stop fb_load.service
+ExecStartPost=/bin/rm -f /run/user/@UID@/pageros-want-display

@@ -1,0 +1,9 @@
+[Unit]
+Description=Stock M5 launcher as a fallback when PagerOS can't start
+
+[Service]
+ExecStartPre=-/usr/bin/xdg-user-dirs-update
+ExecStart=/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch
+WorkingDirectory=/usr/share/APPLaunch
+Restart=on-failure
+RestartSec=1

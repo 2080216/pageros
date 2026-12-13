@@ -14,6 +14,7 @@
 #include "term.h"
 #include "store.h"
 #include <sys/wait.h>
+#include <unistd.h>
 #include <stdlib.h>
 
 #include <linux/input.h>
@@ -976,7 +977,7 @@ static void item_options(int idx)
 }
 
 /* ---- settings -------------------------------------------------------- */
-enum { S_VIEW, S_WALLPAPER, S_BAR, S_ACCENT, S_TERM, S_RESCAN, S_BACK, S_N };
+enum { S_VIEW, S_WALLPAPER, S_BAR, S_ACCENT, S_TERM, S_RESCAN, S_STOCK, S_BACK, S_N };
 static lv_obj_t *set_val[S_N];
 
 static const int BAR_CHOICES[] = { 0, 2, 4, 8, 15 };
@@ -993,6 +994,25 @@ static void settings_refresh(void)
     lv_obj_set_style_text_color(set_val[S_ACCENT], lv_color_hex(cfg.accent), 0);
     lv_label_set_text(set_val[S_TERM], cfg.term_large ? "Large" : "Small");
     lv_label_set_text_fmt(set_val[S_RESCAN], "%d apps", apps_count());
+    lv_label_set_text(set_val[S_STOCK], "Switch");
+}
+
+/* Hand over to the stock M5 launcher (pageros-switch stops PagerOS itself).
+ * Run it detached so it outlives this process. */
+static void stock_switch_done(int choice)
+{
+    if (choice != 0) return;
+    ui_ticker_set("Switching to the stock M5 launcher...");
+    pid_t p = fork();
+    if (p == 0) {
+        setsid();
+        if (fork() == 0) {
+            execl("/bin/sh", "sh", "-c", "sleep 0.3; pageros-switch stock || /usr/local/bin/pageros-switch stock", (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (p > 0) waitpid(p, NULL, 0);
 }
 
 static void settings_change(int row, int dir)
@@ -1023,6 +1043,10 @@ static void settings_change(int row, int dir)
         layout_load();
         view_folder[0] = 0;
         view_build(0);
+    } else if (row == S_STOCK) {
+        static const char *items[] = { LV_SYMBOL_REFRESH "  Switch to stock launcher", LV_SYMBOL_CLOSE "  Cancel" };
+        popup_menu("Use the stock M5 launcher?", items, 2, stock_switch_done);
+        return;
     } else if (row == S_BACK) {
         show_page(PAGE_VIEW);
         return;
@@ -1058,7 +1082,7 @@ static void settings_create(void)
     lv_obj_set_style_pad_ver(list, 5, 0);
     lv_obj_set_style_pad_hor(list, 8, 0);   /* room for the focus outline */
     lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
-    static const char *names[S_N] = { "Layout", "Wallpaper", "Status bar", "Accent colour", "Terminal text", "Rescan apps", "Back" };
+    static const char *names[S_N] = { "Layout", "Wallpaper", "Status bar", "Accent colour", "Terminal text", "Rescan apps", "Stock M5 launcher", "Back" };
     for (int i = 0; i < S_N; i++) {
         lv_obj_t *row = plain(list);
         lv_obj_add_style(row, &st_glass, 0);

@@ -1,0 +1,10 @@
+[Unit]
+Description=PagerOS wants the display: release the boot logo (fb_load)
+
+[Path]
+# @UID@ is filled in by install-device.sh
+PathExists=/run/user/@UID@/pageros-want-display
+Unit=pageros-release-splash.service
+
+[Install]
+WantedBy=multi-user.target

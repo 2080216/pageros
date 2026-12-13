@@ -318,6 +318,20 @@ bool platform_init(backend_t backend, int zoom)
         if (!env_compat("FBDEV")) {
             g_disp = drm_disp_create("/dev/dri/cardputer-zero-internal");
             if (!g_disp) g_disp = drm_disp_create("/dev/dri/card1");
+            if (!g_disp) {
+                /* At boot M5's logo program (fb_load) still holds the LCD. Ask
+                 * pageros-release-splash.path to stop it, and retry for 5 s. */
+                const char *rt = getenv("XDG_RUNTIME_DIR");
+                char flag[256];
+                snprintf(flag, sizeof flag, "%s/pageros-want-display", rt && *rt ? rt : "/tmp");
+                FILE *f = fopen(flag, "w");
+                if (f) fclose(f);
+                for (int i = 0; i < 25 && !g_disp; i++) {
+                    usleep(200000);
+                    g_disp = drm_disp_create("/dev/dri/cardputer-zero-internal");
+                }
+                remove(flag);
+            }
             g_drm = g_disp != NULL;
         }
         if (!g_disp) {

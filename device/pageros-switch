@@ -1,0 +1,36 @@
+#!/bin/sh
+# Choose the CardputerZero launcher for this user (no sudo needed).
+#   pageros-switch pageros   PagerOS starts at boot; the stock launcher is masked
+#   pageros-switch stock     the stock M5 launcher (APPLaunch) starts at boot
+#   pageros-switch status
+# The stock launcher stays installed either way.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+U="systemctl --user"
+case "$1" in
+  pageros)
+    $U stop APPLaunch.service pageros-fallback.service 2>/dev/null
+    $U disable APPLaunch.service 2>/dev/null
+    $U mask APPLaunch.service >/dev/null       # survives APPLaunch package updates
+    $U daemon-reload
+    $U reset-failed pageros.service 2>/dev/null
+    $U enable pageros.service >/dev/null 2>&1
+    $U restart pageros.service
+    echo "PagerOS is the launcher"
+    ;;
+  stock)
+    $U disable pageros.service >/dev/null 2>&1
+    $U unmask APPLaunch.service >/dev/null 2>&1
+    $U daemon-reload
+    $U enable APPLaunch.service >/dev/null 2>&1
+    # stopping PagerOS may be stopping the program that called us: start the
+    # stock launcher first, from a separate unit, then stop PagerOS.
+    $U start APPLaunch.service
+    $U stop pageros.service pageros-fallback.service 2>/dev/null
+    echo "The stock M5 launcher is the launcher"
+    ;;
+  status|"")
+    printf 'PagerOS: %s (%s)\n' "$($U is-active pageros.service)" "$($U is-enabled pageros.service 2>/dev/null)"
+    printf 'Stock:   %s (%s)\n' "$($U is-active APPLaunch.service)" "$($U is-enabled APPLaunch.service 2>/dev/null)"
+    ;;
+  *) echo "usage: pageros-switch pageros|stock|status"; exit 2 ;;
+esac

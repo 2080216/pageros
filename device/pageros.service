@@ -1,0 +1,17 @@
+[Unit]
+Description=PagerOS by Gadgets (CardputerZero launcher)
+After=pipewire-pulse.service
+Wants=pipewire-pulse.service
+# If PagerOS keeps crashing, start the stock M5 launcher for this boot instead.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+OnFailure=pageros-fallback.service
+
+[Service]
+ExecStart=/usr/local/lib/pageros/pageros
+WorkingDirectory=%h
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=default.target
