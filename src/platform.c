@@ -66,6 +66,8 @@ void platform_set_text_mode(bool on) { g_text = on; }
 backend_t platform_backend(void) { return g_backend; }
 lv_indev_t *platform_keypad(void) { return g_keypad; }
 bool platform_suspended(void) { return g_suspended; }
+static bool g_capture;
+void platform_set_key_capture(bool on) { g_capture = on; kq_head = kq_tail = 0; }
 void platform_set_hotkey_cb(hotkey_cb_t cb) { g_hotkey = cb; }
 void platform_set_raw_key_cb(raw_key_cb_t cb) { g_raw = cb; }
 uint32_t platform_last_input_tick(void) { return g_last_input; }
@@ -165,7 +167,7 @@ static void handle_key(int code, int value)
         g_last_input = lv_tick_get();
         if (g_hotkey && g_hotkey(code, g_mods)) return;
     }
-    if (g_suspended) {
+    if (g_suspended || g_capture) {
         if (g_raw) g_raw(code, value, g_mods);
         return;
     }

@@ -188,7 +188,25 @@ lv_display_t *drm_disp_create(const char *path)
     return disp;
 }
 
-void drm_disp_release(void) { drm_close(); }
+/* Before handing over, copy our current frame into the fbdev shadow buffer.
+ * When Lumen drops the display the kernel restores fbdev, and apps that draw
+ * via /dev/fb0 take a moment to start: without this the panel shows whatever
+ * the previous app left there. */
+static void seed_fbdev(void)
+{
+    int fd = open("/dev/fb0", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    size_t row = (size_t)g.w * 2;
+    for (int y = 0; y < g.h; y++)
+        if (pwrite(fd, g.map + (size_t)y * g.pitch, row, (off_t)(y * row)) != (ssize_t)row) break;
+    close(fd);
+}
+
+void drm_disp_release(void)
+{
+    if (g.map) seed_fbdev();
+    drm_close();
+}
 
 bool drm_disp_reacquire(void)
 {

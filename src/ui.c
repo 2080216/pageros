@@ -11,6 +11,7 @@
  */
 #define _GNU_SOURCE
 #include "ui.h"
+#include <sys/wait.h>
 
 #include <linux/input.h>
 #include <stdio.h>
@@ -245,6 +246,9 @@ bool ui_hotkey(int code, int mods)
     bool down = code == KEY_DOWN || code == KEY_X;  /* arrow down = X */
     bool ctrl = mods & MOD_CTRL, alt = mods & MOD_ALT;
 
+    /* Fn+Esc: force-quit the running app (in case it hangs or has no exit key). */
+    if (code == KEY_ESC && (mods & MOD_FN) && apps_running()) { apps_stop(); return true; }
+
     if (code == KEY_VOLUMEUP || (ctrl && up))   { int v = sys_volume_step(5);  osd_show(LV_SYMBOL_VOLUME_MAX, v); return true; }
     if (code == KEY_VOLUMEDOWN || (ctrl && down)) { int v = sys_volume_step(-5); osd_show(v == 0 ? LV_SYMBOL_MUTE : LV_SYMBOL_VOLUME_MID, v); return true; }
     if (code == KEY_MUTE || (ctrl && code == KEY_M)) {
@@ -278,11 +282,20 @@ static void splash_create(void)
     lv_obj_add_flag(splash, LV_OBJ_FLAG_HIDDEN);
 }
 
+static uint32_t launch_tick;
+
 static void on_app_exit(const app_t *app, int status)
 {
-    (void)app; (void)status;
     lv_obj_add_flag(splash, LV_OBJ_FLAG_HIDDEN);
     wallpaper_pause(false);
+    /* An app that dies at once with an error usually couldn't start: say so. */
+    bool failed = status < 0 || (WIFEXITED(status) && WEXITSTATUS(status) != 0);
+    if (failed && lv_tick_elaps(launch_tick) < 4000) {
+        char msg[128];
+        lv_snprintf(msg, sizeof msg, "%s couldn't start (error %d)", app->name,
+                    status < 0 ? -1 : WEXITSTATUS(status));
+        ui_ticker_set(msg);
+    }
 }
 
 static void launch(const app_t *a)
@@ -291,6 +304,7 @@ static void launch(const app_t *a)
     lv_obj_remove_flag(splash, LV_OBJ_FLAG_HIDDEN);
     lv_refr_now(NULL);  /* paint it before the app takes the screen */
     wallpaper_pause(true);
+    launch_tick = lv_tick_get();
     if (!apps_launch(a, on_app_exit)) {
         lv_obj_add_flag(splash, LV_OBJ_FLAG_HIDDEN);
         wallpaper_pause(false);

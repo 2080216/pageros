@@ -32,6 +32,8 @@ lv_indev_t *platform_keypad(void);
  * LVGL, but still watches the keyboard for global hotkeys. */
 void platform_set_suspended(bool suspended);
 bool platform_suspended(void);
+/* Send keys to the raw key callback while Lumen keeps drawing (terminal apps). */
+void platform_set_key_capture(bool on);
 
 /* Global hotkey handler: return true to swallow the key. Called for key-down
  * and repeats, with the Linux key code (KEY_*) and current modifier bits. */

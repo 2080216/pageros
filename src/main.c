@@ -21,37 +21,39 @@
 #include "sys.h"
 #include "ui.h"
 
-/* ---- screenshots: screen + top layer composited, written as PPM ------- */
+/* ---- screenshots: screen + top + sys layers composited, written as PPM */
 static void screenshot(const char *path)
 {
     lv_refr_now(NULL);
     lv_draw_buf_t *a = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_ARGB8888);
-    lv_draw_buf_t *b = lv_snapshot_take(lv_layer_top(), LV_COLOR_FORMAT_ARGB8888);
+    lv_draw_buf_t *ov[2] = { lv_snapshot_take(lv_layer_top(), LV_COLOR_FORMAT_ARGB8888),
+                             lv_snapshot_take(lv_layer_sys(), LV_COLOR_FORMAT_ARGB8888) };
     if (!a) { fprintf(stderr, "screenshot failed\n"); return; }
     FILE *f = fopen(path, "wb");
-    if (!f) { lv_draw_buf_destroy(a); if (b) lv_draw_buf_destroy(b); return; }
     int w = a->header.w, h = a->header.h;
-    fprintf(f, "P6\n%d %d\n255\n", w, h);
-    for (int y = 0; y < h; y++) {
-        const uint8_t *ra = a->data + y * a->header.stride;
-        const uint8_t *rb = b ? b->data + y * b->header.stride : NULL;
-        for (int x = 0; x < w; x++) {
-            /* ARGB8888 in memory: B G R A */
-            int B = ra[x * 4], G = ra[x * 4 + 1], R = ra[x * 4 + 2];
-            if (rb && x < (int)b->header.w && y < (int)b->header.h) {
-                int al = rb[x * 4 + 3];
-                B = (rb[x * 4] * al + B * (255 - al)) / 255;
-                G = (rb[x * 4 + 1] * al + G * (255 - al)) / 255;
-                R = (rb[x * 4 + 2] * al + R * (255 - al)) / 255;
+    if (f) {
+        fprintf(f, "P6\n%d %d\n255\n", w, h);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const uint8_t *pa = a->data + y * a->header.stride + x * 4;  /* B G R A */
+                int B = pa[0], G = pa[1], R = pa[2];
+                for (int k = 0; k < 2; k++) {
+                    lv_draw_buf_t *b = ov[k];
+                    if (!b || x >= (int)b->header.w || y >= (int)b->header.h) continue;
+                    const uint8_t *pb = b->data + y * b->header.stride + x * 4;
+                    int al = pb[3];
+                    B = (pb[0] * al + B * (255 - al)) / 255;
+                    G = (pb[1] * al + G * (255 - al)) / 255;
+                    R = (pb[2] * al + R * (255 - al)) / 255;
+                }
+                uint8_t px[3] = { (uint8_t)R, (uint8_t)G, (uint8_t)B };
+                fwrite(px, 1, 3, f);
             }
-            uint8_t px[3] = { (uint8_t)R, (uint8_t)G, (uint8_t)B };
-            fwrite(px, 1, 3, f);
-        }
+        fclose(f);
+        printf("screenshot: %s\n", path);
     }
-    fclose(f);
     lv_draw_buf_destroy(a);
-    if (b) lv_draw_buf_destroy(b);
-    printf("screenshot: %s\n", path);
+    for (int k = 0; k < 2; k++) if (ov[k]) lv_draw_buf_destroy(ov[k]);
 }
 
 /* ---- test script ------------------------------------------------------ */

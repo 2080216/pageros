@@ -3,6 +3,8 @@
  * on a pty that Lumen feeds keystrokes into. */
 #define _GNU_SOURCE
 #include "apps.h"
+#include "term.h"
+#include <signal.h>
 #include "platform.h"
 
 #include <dirent.h>
@@ -163,21 +165,43 @@ static lv_timer_t *g_watch;
 
 bool apps_running(void) { return g_pid > 0; }
 
+static uint32_t g_kill_at;   /* tick when to SIGKILL after a stop request, 0 = none */
+
+static void pty_reply(const char *buf, size_t n)
+{
+    if (g_pty >= 0) { ssize_t w = write(g_pty, buf, n); (void)w; }
+}
+
 static void watch_cb(lv_timer_t *t)
 {
-    if (g_pty >= 0) { /* drain output so the app never blocks on a full pty */
+    if (g_pty >= 0) { /* show the app's output (and never let it block on a full pty) */
         char buf[4096];
-        while (read(g_pty, buf, sizeof buf) > 0) {}
+        ssize_t n;
+        while ((n = read(g_pty, buf, sizeof buf)) > 0) term_feed(buf, (size_t)n);
     }
     int status;
     pid_t r = waitpid(g_pid, &status, WNOHANG);
-    if (r == 0) return;
+    if (r == 0) {
+        if (g_kill_at && (int32_t)(lv_tick_get() - g_kill_at) >= 0) { kill(-g_pid, SIGKILL); g_kill_at = 0; }
+        return;
+    }
     if (g_pty >= 0) { close(g_pty); g_pty = -1; }
     g_pid = 0;
+    g_kill_at = 0;
     lv_timer_delete(t);
     g_watch = NULL;
-    platform_set_suspended(false);
+    if (term_is_open()) { term_close(); platform_set_key_capture(false); }
+    else platform_set_suspended(false);
     if (g_on_exit) g_on_exit(&g_cur, r < 0 ? -1 : status);
+}
+
+/* Ask the running app to quit (Fn+Esc): SIGTERM to its process group, SIGKILL 3 s later. */
+void apps_stop(void)
+{
+    if (g_pid <= 0) return;
+    kill(-g_pid, SIGTERM);
+    kill(-g_pid, SIGHUP);
+    g_kill_at = lv_tick_get() + 3000;
 }
 
 bool apps_launch(const app_t *app, app_exit_cb_t on_exit)
@@ -186,21 +210,37 @@ bool apps_launch(const app_t *app, app_exit_cb_t on_exit)
     g_cur = *app;
     g_on_exit = on_exit;
 
-    platform_set_suspended(true);   /* release the display before the app opens it */
-    if (platform_backend() == BACKEND_SDL) {
-        /* Preview: don't run device apps on the PC. Pretend it ran for 1.5 s. */
-        LV_LOG_USER("preview: would run '%s'%s", app->exec, app->terminal ? " (terminal)" : "");
-        g_pid = fork();
-        if (g_pid == 0) { usleep(1500000); _exit(0); }
-    } else if (app->terminal) {
-        struct winsize ws = { .ws_row = 24, .ws_col = 80 };
+    bool use_term = app->terminal && (platform_backend() != BACKEND_SDL || getenv("LUMEN_PREVIEW_TERM"));
+    if (use_term) {
+        /* Terminal app: Lumen keeps the screen and shows the app in its terminal view. */
+        lv_display_t *d = lv_display_get_default();
+        int cols = term_cols_for(lv_display_get_horizontal_resolution(d));
+        int rows = term_rows_for(lv_display_get_vertical_resolution(d));
+        struct winsize ws = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)cols };
         g_pid = forkpty(&g_pty, NULL, NULL, &ws);
         if (g_pid == 0) {
             setenv("TERM", "linux", 1);
             execl("/bin/sh", "sh", "-c", g_cur.exec, (char *)NULL);
             _exit(127);
         }
-        if (g_pty >= 0) fcntl(g_pty, F_SETFL, fcntl(g_pty, F_GETFL) | O_NONBLOCK);
+        if (g_pid > 0) {
+            fcntl(g_pty, F_SETFL, fcntl(g_pty, F_GETFL) | O_NONBLOCK);
+            term_open(cols, rows, pty_reply);
+            platform_set_key_capture(true);
+            g_watch = lv_timer_create(watch_cb, 20, NULL);
+            return true;
+        }
+        g_pid = 0;
+        if (g_pty >= 0) { close(g_pty); g_pty = -1; }
+        return false;
+    }
+
+    platform_set_suspended(true);   /* release the display before the app opens it */
+    if (platform_backend() == BACKEND_SDL) {
+        /* Preview: don't run device apps on the PC. Pretend it ran for 1.5 s. */
+        LV_LOG_USER("preview: would run '%s'%s", app->exec, app->terminal ? " (terminal)" : "");
+        g_pid = fork();
+        if (g_pid == 0) { usleep(1500000); _exit(0); }
     } else {
         g_pid = fork();
         if (g_pid == 0) {
