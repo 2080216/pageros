@@ -6,7 +6,9 @@
 # Files: /usr/local/lib/pageros/{pageros,pageros-store}, /usr/local/bin/pageros-switch,
 # /etc/systemd/user/{pageros,pageros-fallback}.service, and
 # /etc/systemd/system/pageros-release-splash.{path,service} (stops M5's boot
-# logo, which otherwise keeps the LCD until the stock launcher starts). The stock M5 launcher
+# logo, which otherwise keeps the LCD until the stock launcher starts),
+# /usr/local/bin/pageros-hdmi(-tile), the HDMI Desktop tile and
+# /etc/sudoers.d/pageros-hdmi (only: systemctl enable|disable --now lightdm). The stock M5 launcher
 # (APPLaunch) is left installed; it is masked for the user so it doesn't start.
 # Undo: pageros-switch stock (as the user), or Settings > Stock M5 launcher.
 set -euo pipefail
@@ -22,7 +24,8 @@ done
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo"; exit 1; }
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for f in pageros pageros-store pageros-switch pageros.service pageros-fallback.service \
-         pageros-release-splash.path pageros-release-splash.service; do
+         pageros-release-splash.path pageros-release-splash.service \
+         pageros-hdmi pageros-hdmi-tile hdmi-desktop.desktop; do
   [ -f "$SRC/$f" ] || { echo "missing $SRC/$f"; exit 1; }
 done
 
@@ -42,6 +45,17 @@ for f in pageros-release-splash.path pageros-release-splash.service; do
 done
 systemctl daemon-reload
 systemctl enable --now pageros-release-splash.path
+
+# HDMI desktop on/off (tile + command). sudo is allowed for exactly these two commands.
+install -m 0755 "$SRC/pageros-hdmi" "$SRC/pageros-hdmi-tile" /usr/local/bin/
+install -d /usr/share/pageros/applications
+install -m 0644 "$SRC/hdmi-desktop.desktop" /usr/share/pageros/applications/
+TMP="$(mktemp)"
+cat > "$TMP" <<RULE
+$APP_USER ALL=(root) NOPASSWD: /usr/bin/systemctl enable --now lightdm.service, /usr/bin/systemctl disable --now lightdm.service
+RULE
+if visudo -cqf "$TMP"; then install -m 0440 "$TMP" /etc/sudoers.d/pageros-hdmi; else echo "    sudoers rule failed validation; skipped"; fi
+rm -f "$TMP"
 
 echo "[2/3] Linger for $APP_USER (launcher runs from boot)"
 loginctl enable-linger "$APP_USER"

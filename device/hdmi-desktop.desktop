@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=HDMI Desktop
+Comment=Turn the Raspberry Pi desktop on the HDMI output on or off
+Exec=/usr/local/bin/pageros-hdmi-tile
+Icon=pageros:video
+Terminal=true
+Categories=System;

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Turn the Raspberry Pi desktop on the HDMI output on or off (LightDM).
+#   pageros-hdmi on | off | toggle | status
+# PagerOS on the built-in screen is not affected. The choice is kept after
+# reboots. Needs only the two sudo rules from /etc/sudoers.d/pageros-hdmi.
+state() { systemctl is-active -q lightdm.service && echo on || echo off; }
+case "${1:-status}" in
+  on)     sudo -n /usr/bin/systemctl enable --now lightdm.service >/dev/null 2>&1 ;;
+  off)    sudo -n /usr/bin/systemctl disable --now lightdm.service >/dev/null 2>&1 ;;
+  toggle) if [ "$(state)" = on ]; then "$0" off; else "$0" on; fi; exit $? ;;
+  status) echo "HDMI desktop: $(state)"; exit 0 ;;
+  *) echo "usage: pageros-hdmi on|off|toggle|status"; exit 2 ;;
+esac
+rc=$?
+[ $rc -eq 0 ] || echo "Couldn't change it (sudo rule missing? run install-device.sh)"
+echo "HDMI desktop: $(state)"
+exit $rc

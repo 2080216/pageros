@@ -1,0 +1,10 @@
+#!/bin/sh
+# The "HDMI Desktop" tile: flip the HDMI desktop and show the result briefly.
+printf '\033[1mHDMI desktop\033[0m\n\n'
+if systemctl is-active -q lightdm.service; then
+  printf 'Turning it \033[31mOFF\033[0m...\n'
+else
+  printf 'Turning it \033[32mON\033[0m (takes a few seconds)...\n'
+fi
+/usr/local/bin/pageros-hdmi toggle
+sleep 2
