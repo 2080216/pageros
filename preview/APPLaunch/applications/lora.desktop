@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=LoRa Scanner
+Exec=/usr/bin/true
+Icon=gh0st:radio
+Terminal=false

@@ -1,0 +1,31 @@
+/* Lumen: app tiles from .desktop files, and launching them. */
+#ifndef LUMEN_APPS_H
+#define LUMEN_APPS_H
+
+#include <stdbool.h>
+
+typedef struct {
+    char id[96];        /* file name without .desktop */
+    char name[64];
+    char exec[512];
+    char icon[512];     /* resolved path, empty if none */
+    char icon_name[48]; /* named icon ("gh0st:globe", "lumen:wifi") when there's no file */
+    bool terminal;
+} app_t;
+
+/* Scan the app folders (LUMEN_APP_DIRS, colon-separated, else the defaults). */
+int apps_scan(void);
+int apps_count(void);
+const app_t *apps_get(int i);
+const app_t *apps_find(const char *id);
+
+/* Launch: Lumen hands the screen to the app and takes it back when it exits.
+ * on_exit runs on the LVGL thread. Returns false if it couldn't start. */
+typedef void (*app_exit_cb_t)(const app_t *app, int status);
+bool apps_launch(const app_t *app, app_exit_cb_t on_exit);
+bool apps_running(void);
+
+/* Key forwarding for terminal apps while they run (Linux key code, value, mods). */
+void apps_forward_key(int code, int value, int mods);
+
+#endif

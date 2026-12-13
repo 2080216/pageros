@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Executive Recon
+Comment=LAN, Wi-Fi and Bluetooth device scanner with report export
+Exec=bash /opt/exrecon/exrecon-launch.sh
+Terminal=true
+Icon=share/images/exrecon.png
+Categories=Utility;Network;

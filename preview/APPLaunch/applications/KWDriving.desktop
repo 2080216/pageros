@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=KWDriving
+Comment=Kismet wardriving: GPS + Wi-Fi + Bluetooth, Wigle CSV
+Exec=/usr/local/bin/kwdrive-kt
+Icon=gh0st:globe
+Terminal=true
+X-Gh0st-Sandbox=false

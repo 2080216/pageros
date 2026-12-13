@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Kismet
+Comment=Live wireless signal viewer (big font)
+Exec=/usr/local/bin/kismet-kt
+Icon=gh0st:radio-tower
+Terminal=true
+X-Gh0st-Sandbox=false

@@ -1,0 +1,295 @@
+/* Lumen platform layer: one key queue fed either by SDL (PC preview) or by
+ * evdev (device keyboard), a global hotkey hook, and the LVGL display. */
+#define _GNU_SOURCE
+#include "platform.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+#if LV_USE_SDL
+#include <SDL2/SDL.h>
+#include "src/drivers/sdl/lv_sdl_window.h"
+#endif
+
+/* ---- key queue ------------------------------------------------------- */
+typedef struct { uint32_t key; bool pressed; } kev_t;
+#define KQ_N 64
+static kev_t kq[KQ_N];
+static int kq_head, kq_tail;
+
+static void kq_push(uint32_t key, bool pressed)
+{
+    int next = (kq_head + 1) % KQ_N;
+    if (next == kq_tail) return; /* full: drop */
+    kq[kq_head] = (kev_t){ key, pressed };
+    kq_head = next;
+}
+
+static bool kq_pop(kev_t *e)
+{
+    if (kq_tail == kq_head) return false;
+    *e = kq[kq_tail];
+    kq_tail = (kq_tail + 1) % KQ_N;
+    return true;
+}
+
+/* ---- state ----------------------------------------------------------- */
+static backend_t g_backend;
+static lv_display_t *g_disp;
+static lv_indev_t *g_keypad;
+static bool g_suspended;
+static hotkey_cb_t g_hotkey;
+static raw_key_cb_t g_raw;
+static int g_mods;
+static uint32_t g_last_input;
+static bool g_text;
+
+void platform_set_text_mode(bool on) { g_text = on; }
+
+backend_t platform_backend(void) { return g_backend; }
+lv_indev_t *platform_keypad(void) { return g_keypad; }
+bool platform_suspended(void) { return g_suspended; }
+void platform_set_hotkey_cb(hotkey_cb_t cb) { g_hotkey = cb; }
+void platform_set_raw_key_cb(raw_key_cb_t cb) { g_raw = cb; }
+uint32_t platform_last_input_tick(void) { return g_last_input; }
+
+void platform_set_suspended(bool s)
+{
+    if (s == g_suspended) return;
+    g_suspended = s;
+    lv_display_enable_invalidation(g_disp, !s);
+    if (!s) {
+        kq_head = kq_tail = 0; /* drop keys typed into the app */
+        lv_obj_invalidate(lv_screen_active());
+    }
+}
+
+/* Translate a Linux key code to an LVGL key. The CardputerZero prints arrows
+ * on ; . , / so those navigate too (the shell has no text entry fields). */
+static uint32_t text_char(int code, int mods)
+{
+    bool sh = mods & MOD_SHIFT;
+    static const int az[] = {KEY_A,KEY_B,KEY_C,KEY_D,KEY_E,KEY_F,KEY_G,KEY_H,KEY_I,KEY_J,KEY_K,KEY_L,KEY_M,
+        KEY_N,KEY_O,KEY_P,KEY_Q,KEY_R,KEY_S,KEY_T,KEY_U,KEY_V,KEY_W,KEY_X,KEY_Y,KEY_Z};
+    for (int i = 0; i < 26; i++) if (az[i] == code) return (uint32_t)((sh ? 'A' : 'a') + i);
+    static const struct { int c; char n, s; } sym[] = {
+        {KEY_1,'1','!'},{KEY_2,'2','@'},{KEY_3,'3','#'},{KEY_4,'4','$'},{KEY_5,'5','%'},
+        {KEY_6,'6','^'},{KEY_7,'7','&'},{KEY_8,'8','*'},{KEY_9,'9','('},{KEY_0,'0',')'},
+        {KEY_MINUS,'-','_'},{KEY_EQUAL,'=','+'},{KEY_SEMICOLON,';',':'},{KEY_APOSTROPHE,'\'','"'},
+        {KEY_COMMA,',','<'},{KEY_DOT,'.','>'},{KEY_SLASH,'/','?'},{KEY_SPACE,' ',' '},
+    };
+    for (size_t i = 0; i < sizeof sym / sizeof sym[0]; i++) if (sym[i].c == code) return (uint32_t)(sh ? sym[i].s : sym[i].n);
+    switch (code) {
+    case KEY_BACKSPACE: return LV_KEY_BACKSPACE;
+    case KEY_DELETE: return LV_KEY_DEL;
+    case KEY_ENTER: case KEY_KPENTER: return LV_KEY_ENTER;
+    case KEY_ESC: return LV_KEY_ESC;
+    case KEY_LEFT: return LV_KEY_LEFT;
+    case KEY_RIGHT: return LV_KEY_RIGHT;
+    case KEY_HOME: return LV_KEY_HOME;
+    case KEY_END: return LV_KEY_END;
+    default: return 0;
+    }
+}
+
+static uint32_t to_lv_key(int code, int mods)
+{
+    if (g_text) return text_char(code, mods);
+    switch (code) {
+    case KEY_UP: case KEY_SEMICOLON: return LV_KEY_UP;
+    case KEY_DOWN: case KEY_DOT: return LV_KEY_DOWN;
+    case KEY_LEFT: case KEY_COMMA: return LV_KEY_LEFT;
+    case KEY_RIGHT: case KEY_SLASH: return LV_KEY_RIGHT;
+    case KEY_ENTER: case KEY_KPENTER: case KEY_SPACE: return LV_KEY_ENTER;
+    case KEY_ESC: case KEY_BACKSPACE: return LV_KEY_ESC;
+    case KEY_TAB: return LUMEN_KEY_MENU;
+    case KEY_HOME: return LV_KEY_HOME;
+    case KEY_END: return LV_KEY_END;
+    default: break;
+    }
+    static const struct { int code; char c; } letters[] = {
+        {KEY_A,'a'},{KEY_B,'b'},{KEY_C,'c'},{KEY_D,'d'},{KEY_E,'e'},{KEY_F,'f'},{KEY_G,'g'},
+        {KEY_H,'h'},{KEY_I,'i'},{KEY_J,'j'},{KEY_K,'k'},{KEY_L,'l'},{KEY_M,'m'},{KEY_N,'n'},
+        {KEY_O,'o'},{KEY_P,'p'},{KEY_Q,'q'},{KEY_R,'r'},{KEY_S,'s'},{KEY_T,'t'},{KEY_U,'u'},
+        {KEY_V,'v'},{KEY_W,'w'},{KEY_X,'x'},{KEY_Y,'y'},{KEY_Z,'z'},
+        {KEY_1,'1'},{KEY_2,'2'},{KEY_3,'3'},{KEY_4,'4'},{KEY_5,'5'},
+        {KEY_6,'6'},{KEY_7,'7'},{KEY_8,'8'},{KEY_9,'9'},{KEY_0,'0'},
+    };
+    for (size_t i = 0; i < sizeof letters / sizeof letters[0]; i++)
+        if (letters[i].code == code) return (uint32_t)letters[i].c;
+    return 0;
+}
+
+static int mod_bit(int code)
+{
+    switch (code) {
+    case KEY_LEFTCTRL: case KEY_RIGHTCTRL: return MOD_CTRL;
+    case KEY_LEFTALT: case KEY_RIGHTALT: return MOD_ALT;
+    case KEY_LEFTSHIFT: case KEY_RIGHTSHIFT: return MOD_SHIFT;
+    case KEY_FN: return MOD_FN;
+    default: return 0;
+    }
+}
+
+/* One raw key event from either backend. value: 0 up, 1 down, 2 repeat. */
+static void handle_key(int code, int value)
+{
+    int mb = mod_bit(code);
+    if (mb) {
+        if (value) g_mods |= mb; else g_mods &= ~mb;
+        return;
+    }
+    if (value) {
+        g_last_input = lv_tick_get();
+        if (g_hotkey && g_hotkey(code, g_mods)) return;
+    }
+    if (g_suspended) {
+        if (g_raw) g_raw(code, value, g_mods);
+        return;
+    }
+    uint32_t k = to_lv_key(code, g_mods);
+    if (!k) return;
+    if (value == 2) { kq_push(k, false); kq_push(k, true); } /* repeat = new press */
+    else kq_push(k, value != 0);
+}
+
+/* Feed a key as if typed (test scripts). */
+void platform_inject_key(int code, int value) { handle_key(code, value); }
+
+static void keypad_read(lv_indev_t *indev, lv_indev_data_t *data)
+{
+    (void)indev;
+    static uint32_t last_key;
+    kev_t e;
+    if (kq_pop(&e)) {
+        last_key = e.key;
+        data->key = e.key;
+        data->state = e.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+        data->continue_reading = kq_tail != kq_head;
+    } else {
+        data->key = last_key;
+        data->state = LV_INDEV_STATE_RELEASED;
+    }
+}
+
+/* ---- evdev (device) -------------------------------------------------- */
+#define MAX_KBD 4
+static int kbd_fd[MAX_KBD];
+static int kbd_n;
+
+static bool has_key(int fd, int key)
+{
+    unsigned long bits[KEY_MAX / (8 * sizeof(long)) + 1] = {0};
+    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) < 0) return false;
+    return (bits[key / (8 * sizeof(long))] >> (key % (8 * sizeof(long)))) & 1;
+}
+
+static void evdev_open_all(void)
+{
+    DIR *d = opendir("/dev/input");
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) && kbd_n < MAX_KBD) {
+        if (strncmp(de->d_name, "event", 5)) continue;
+        char path[300];
+        snprintf(path, sizeof path, "/dev/input/%s", de->d_name);
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        if (has_key(fd, KEY_ENTER) && has_key(fd, KEY_A)) {
+            char name[128] = "?";
+            ioctl(fd, EVIOCGNAME(sizeof name), name);
+            LV_LOG_USER("keyboard: %s (%s)", path, name);
+            kbd_fd[kbd_n++] = fd;
+        } else {
+            close(fd);
+        }
+    }
+    closedir(d);
+}
+
+void platform_poll_input(void)
+{
+    if (g_backend != BACKEND_DEVICE) return;
+    struct input_event ev[32];
+    for (int i = 0; i < kbd_n; i++) {
+        ssize_t n;
+        while ((n = read(kbd_fd[i], ev, sizeof ev)) > 0) {
+            for (size_t j = 0; j < (size_t)n / sizeof ev[0]; j++)
+                if (ev[j].type == EV_KEY) handle_key(ev[j].code, ev[j].value);
+        }
+    }
+}
+
+/* ---- SDL (PC preview) ------------------------------------------------ */
+#if LV_USE_SDL
+static int sdl_to_linux(SDL_Keycode k)
+{
+    if (k >= SDLK_a && k <= SDLK_z) {
+        static const int az[] = {KEY_A,KEY_B,KEY_C,KEY_D,KEY_E,KEY_F,KEY_G,KEY_H,KEY_I,KEY_J,
+            KEY_K,KEY_L,KEY_M,KEY_N,KEY_O,KEY_P,KEY_Q,KEY_R,KEY_S,KEY_T,KEY_U,KEY_V,KEY_W,KEY_X,KEY_Y,KEY_Z};
+        return az[k - SDLK_a];
+    }
+    if (k >= SDLK_1 && k <= SDLK_9) return KEY_1 + (k - SDLK_1);
+    switch (k) {
+    case SDLK_0: return KEY_0;
+    case SDLK_UP: return KEY_UP;       case SDLK_DOWN: return KEY_DOWN;
+    case SDLK_LEFT: return KEY_LEFT;   case SDLK_RIGHT: return KEY_RIGHT;
+    case SDLK_RETURN: return KEY_ENTER; case SDLK_SPACE: return KEY_SPACE;
+    case SDLK_ESCAPE: return KEY_ESC;  case SDLK_BACKSPACE: return KEY_BACKSPACE;
+    case SDLK_TAB: return KEY_TAB;
+    case SDLK_SEMICOLON: return KEY_SEMICOLON; case SDLK_PERIOD: return KEY_DOT;
+    case SDLK_COMMA: return KEY_COMMA; case SDLK_SLASH: return KEY_SLASH;
+    case SDLK_LCTRL: return KEY_LEFTCTRL; case SDLK_RCTRL: return KEY_RIGHTCTRL;
+    case SDLK_LALT: return KEY_LEFTALT;   case SDLK_RALT: return KEY_RIGHTALT;
+    case SDLK_LSHIFT: return KEY_LEFTSHIFT; case SDLK_RSHIFT: return KEY_RIGHTSHIFT;
+    case SDLK_LGUI: return KEY_FN;     /* Super key stands in for Fn */
+    default: return 0;
+    }
+}
+
+static int sdl_watch(void *ud, SDL_Event *e)
+{
+    (void)ud;
+    if (e->type == SDL_KEYDOWN || e->type == SDL_KEYUP) {
+        int code = sdl_to_linux(e->key.keysym.sym);
+        if (code) handle_key(code, e->type == SDL_KEYUP ? 0 : (e->key.repeat ? 2 : 1));
+    }
+    return 0;
+}
+#endif
+
+/* ---- init ------------------------------------------------------------ */
+bool platform_init(backend_t backend, int zoom)
+{
+    g_backend = backend;
+    if (backend == BACKEND_SDL) {
+#if LV_USE_SDL
+        g_disp = lv_sdl_window_create(LUMEN_W, LUMEN_H);
+        if (!g_disp) return false;
+        lv_sdl_window_set_zoom(g_disp, zoom > 0 ? zoom : 3);
+        lv_sdl_window_set_title(g_disp, "Lumen preview (320x170)");
+        SDL_AddEventWatch(sdl_watch, NULL);
+#else
+        (void)zoom;
+        LV_LOG_ERROR("this build has no SDL preview");
+        return false;
+#endif
+    } else {
+        g_disp = lv_linux_fbdev_create();
+        if (!g_disp) return false;
+        lv_linux_fbdev_set_file(g_disp, "/dev/fb0");
+        evdev_open_all();
+        if (!kbd_n) LV_LOG_WARN("no keyboard found in /dev/input");
+    }
+    g_keypad = lv_indev_create();
+    lv_indev_set_type(g_keypad, LV_INDEV_TYPE_KEYPAD);
+    lv_indev_set_read_cb(g_keypad, keypad_read);
+    g_last_input = lv_tick_get();
+    return true;
+}
