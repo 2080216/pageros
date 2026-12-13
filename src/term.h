@@ -16,6 +16,9 @@ typedef void (*term_write_cb_t)(const char *buf, size_t n);
 /* Large (8x14 cells) or small (6x11) text; applies from the next term_open. */
 void term_set_large(bool large);
 void term_grid_size(int *cols, int *rows);
+/* True once after the app sent OSC 7700;screen ("\033]7700;screen\007"):
+ * it draws on the panel itself, so PagerOS should hand the display over. */
+bool term_take_screen_request(void);
 void term_open(const char *title, uint32_t accent, term_write_cb_t reply_cb);
 void term_feed(const char *buf, size_t n);
 void term_close(void);

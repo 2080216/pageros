@@ -325,9 +325,14 @@ static void csi(char f)
     }
 }
 
+/* OSC 7700;screen: the app is about to draw on the panel itself (/dev/fb0). */
+static bool g_screen_req;
+bool term_take_screen_request(void) { bool r = g_screen_req; g_screen_req = false; return r; }
+
 static void osc_done(void)
 {
     T.osc[T.oscn] = 0;
+    if (!strcmp(T.osc, "7700;screen")) { g_screen_req = true; return; }
     if ((T.osc[0] == '0' || T.osc[0] == '2') && T.osc[1] == ';' && T.hdr_title)
         lv_label_set_text(T.hdr_title, T.osc + 2);
 }

@@ -250,19 +250,23 @@ static uint32_t g_scan_tick;
 
 static void watch_cb(lv_timer_t *t)
 {
-    if (term_is_open() && !g_handed_over && platform_backend() != BACKEND_SDL
-        && lv_tick_elaps(g_scan_tick) >= 250) {
-        g_scan_tick = lv_tick_get();
-        if (session_uses_screen(g_pid)) {
-            g_handed_over = true;
-            platform_set_suspended(true);   /* release DRM; keys still go to the app */
-        }
-    }
-
     if (g_pty >= 0) { /* show the app's output (and never let it block on a full pty) */
         char buf[4096];
         ssize_t n;
         while ((n = read(g_pty, buf, sizeof buf)) > 0) term_feed(buf, (size_t)n);
+    }
+    /* The app draws on the panel itself: it says so (OSC 7700;screen), or we
+     * see it holding /dev/fb0 or a DRM card. The /proc check can't see
+     * processes with file capabilities (non-dumpable), hence the escape. */
+    bool asked = term_is_open() && term_take_screen_request();
+    if (term_is_open() && !g_handed_over && platform_backend() != BACKEND_SDL
+        && (asked || lv_tick_elaps(g_scan_tick) >= 250)) {
+        g_scan_tick = lv_tick_get();
+        if (asked || session_uses_screen(g_pid)) {
+            LV_LOG_USER("terminal app %d draws on the screen: handing it over", (int)g_pid);
+            g_handed_over = true;
+            platform_set_suspended(true);   /* release DRM; keys still go to the app */
+        }
     }
     int status;
     pid_t r = waitpid(g_pid, &status, WNOHANG);
