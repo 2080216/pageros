@@ -120,14 +120,22 @@ void layout_load(void)
         push(layout.items, &layout.n, ITEM_SETTINGS, "settings");
         have_store = have_settings = true;
     }
-    /* Newly installed apps go at the end of the main screen, unless hidden. */
+    /* Newly installed apps go on the main screen (before Store/Settings), unless hidden. */
+    bool added = false;
     for (int i = 0; i < apps_count(); i++) {
         const char *id = apps_get(i)->id;
-        if (!app_placed(id) && !layout_is_hidden(id)) push(layout.items, &layout.n, ITEM_APP, id);
+        if (app_placed(id) || layout_is_hidden(id) || layout.n >= LAYOUT_MAX_ITEMS) continue;
+        int at = layout.n;
+        while (at > 0 && (layout.items[at - 1].kind == ITEM_SETTINGS || layout.items[at - 1].kind == ITEM_STORE)) at--;
+        memmove(&layout.items[at + 1], &layout.items[at], sizeof(item_t) * (size_t)(layout.n - at));
+        layout.items[at].kind = ITEM_APP;
+        snprintf(layout.items[at].id, sizeof layout.items[at].id, "%s", id);
+        layout.n++;
+        added = true;
     }
     if (!have_store) push(layout.items, &layout.n, ITEM_STORE, "store");
     if (!have_settings) push(layout.items, &layout.n, ITEM_SETTINGS, "settings");
-    if (!clean) layout_save();
+    if (!clean || added) layout_save();   /* keep new apps where they landed */
 }
 
 static bool remove_from(item_t *list, int *n, const char *id)
