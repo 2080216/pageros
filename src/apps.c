@@ -172,8 +172,60 @@ static void pty_reply(const char *buf, size_t n)
     if (g_pty >= 0) { ssize_t w = write(g_pty, buf, n); (void)w; }
 }
 
+/* Does any process in the app's session (forkpty makes it a session leader)
+ * have the screen open directly? Apps like KWDriving's kismet-view draw on
+ * /dev/fb0 while running in a terminal: then Lumen must hand the panel over. */
+static bool session_uses_screen(pid_t sid)
+{
+    DIR *pd = opendir("/proc");
+    if (!pd) return false;
+    bool found = false;
+    struct dirent *e;
+    while (!found && (e = readdir(pd))) {
+        if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+        char path[300], buf[512];
+        snprintf(path, sizeof path, "/proc/%s/stat", e->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        size_t n = fread(buf, 1, sizeof buf - 1, f);
+        fclose(f);
+        buf[n] = 0;
+        char *rp = strrchr(buf, ')');   /* comm may contain spaces */
+        int ppid, pgrp, session;
+        char st;
+        if (!rp || sscanf(rp + 2, "%c %d %d %d", &st, &ppid, &pgrp, &session) != 4 || session != sid) continue;
+        snprintf(path, sizeof path, "/proc/%s/fd", e->d_name);
+        DIR *fd = opendir(path);
+        if (!fd) continue;
+        struct dirent *fe;
+        while ((fe = readdir(fd))) {
+            char lp[600], tgt[64];
+            snprintf(lp, sizeof lp, "%s/%s", path, fe->d_name);
+            ssize_t l = readlink(lp, tgt, sizeof tgt - 1);
+            if (l <= 0) continue;
+            tgt[l] = 0;
+            if (!strcmp(tgt, "/dev/fb0") || !strncmp(tgt, "/dev/dri/card", 13)) { found = true; break; }
+        }
+        closedir(fd);
+    }
+    closedir(pd);
+    return found;
+}
+
+static bool g_handed_over;   /* terminal app took the screen itself */
+static uint32_t g_scan_tick;
+
 static void watch_cb(lv_timer_t *t)
 {
+    if (term_is_open() && !g_handed_over && platform_backend() != BACKEND_SDL
+        && lv_tick_elaps(g_scan_tick) >= 250) {
+        g_scan_tick = lv_tick_get();
+        if (session_uses_screen(g_pid)) {
+            g_handed_over = true;
+            platform_set_suspended(true);   /* release DRM; keys still go to the app */
+        }
+    }
+
     if (g_pty >= 0) { /* show the app's output (and never let it block on a full pty) */
         char buf[4096];
         ssize_t n;
@@ -190,8 +242,11 @@ static void watch_cb(lv_timer_t *t)
     g_kill_at = 0;
     lv_timer_delete(t);
     g_watch = NULL;
-    if (term_is_open()) { term_close(); platform_set_key_capture(false); }
-    else platform_set_suspended(false);
+    if (term_is_open()) {
+        term_close();
+        platform_set_key_capture(false);
+        if (g_handed_over) { g_handed_over = false; platform_set_suspended(false); }
+    } else platform_set_suspended(false);
     if (g_on_exit) g_on_exit(&g_cur, r < 0 ? -1 : status);
 }
 
@@ -226,6 +281,8 @@ bool apps_launch(const app_t *app, app_exit_cb_t on_exit)
         if (g_pid > 0) {
             fcntl(g_pty, F_SETFL, fcntl(g_pty, F_GETFL) | O_NONBLOCK);
             term_open(cols, rows, pty_reply);
+            g_handed_over = false;
+            g_scan_tick = lv_tick_get();
             platform_set_key_capture(true);
             g_watch = lv_timer_create(watch_cb, 20, NULL);
             return true;
