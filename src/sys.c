@@ -17,6 +17,7 @@ static bool sim_mute;
 static char bl_dir[256];
 static int bl_max = 100;
 static char mixer[64];
+static int mixer_card = -1;   /* -1 = default card (no -c), else card index */
 static bool g_muted;
 
 static int read_int(const char *path, int dflt)
@@ -58,6 +59,40 @@ static bool run_line(const char *cmd, char *buf, size_t n)
     return ok;
 }
 
+/* "-c N " when the chosen control is on a specific card, else "". */
+static void card_flag(char *buf, size_t n)
+{
+    if (mixer_card >= 0) snprintf(buf, n, "-c %d ", mixer_card);
+    else buf[0] = 0;
+}
+
+/* Does a card have a named control with a real playback percentage (pvolume)? */
+static bool probe_control(int card, const char *name)
+{
+    char cflag[16], cmd[200], out[64];
+    if (card >= 0) snprintf(cflag, sizeof cflag, "-c %d ", card); else cflag[0] = 0;
+    snprintf(cmd, sizeof cmd, "amixer %s-M sget '%s' 2>/dev/null | grep -m1 -oE '\\[[0-9]+%%\\]'", cflag, name);
+    if (run_line(cmd, out, sizeof out) && out[0]) {
+        snprintf(mixer, sizeof mixer, "%s", name);
+        mixer_card = card;
+        return true;
+    }
+    return false;
+}
+
+/* Find a usable volume control. Lazy and re-tried: the PipeWire/ALSA mixer may
+ * not exist yet when PagerOS starts, so this runs again until one is found. */
+static void ensure_mixer(void)
+{
+    if (g_sim || mixer[0]) return;
+    static const char *names[] = { "Master", "Speaker", "PCM", "Headphone", "DAC", "Playback", "Digital" };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (probe_control(-1, names[i])) return;          /* default card first */
+    for (int c = 0; c <= 3; c++)
+        for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+            if (probe_control(c, names[i])) return;        /* then real cards */
+}
+
 void sys_init(bool simulated)
 {
     g_sim = simulated;
@@ -73,13 +108,7 @@ void sys_init(bool simulated)
     }
     globfree(&g);
 
-    /* First playback volume control amixer knows about. */
-    static const char *names[] = { "Master", "Speaker", "PCM", "Headphone", "DAC", "Playback" };
-    for (size_t i = 0; i < sizeof names / sizeof names[0] && !mixer[0]; i++) {
-        char cmd[128], out[128];
-        snprintf(cmd, sizeof cmd, "amixer -M sget '%s' 2>/dev/null | grep -m1 -o 'Playback'", names[i]);
-        if (run_line(cmd, out, sizeof out) && out[0]) snprintf(mixer, sizeof mixer, "%s", names[i]);
-    }
+    ensure_mixer();
 }
 
 void sys_poll(sys_status_t *s)
@@ -163,9 +192,11 @@ int sys_brightness_step(int step)
 int sys_volume_get(void)
 {
     if (g_sim) return sim_vol;
+    ensure_mixer();
     if (!mixer[0]) return -1;
-    char cmd[160], out[256];
-    snprintf(cmd, sizeof cmd, "amixer -M sget '%s' 2>/dev/null | grep -m1 -oE '\\[[0-9]+%%\\].*'", mixer);
+    char cf[16], cmd[200], out[256];
+    card_flag(cf, sizeof cf);
+    snprintf(cmd, sizeof cmd, "amixer %s-M sget '%s' 2>/dev/null | grep -m1 -oE '\\[[0-9]+%%\\].*'", cf, mixer);
     if (!run_line(cmd, out, sizeof out)) return -1;
     g_muted = strstr(out, "[off]") != NULL;
     return atoi(out + 1);
@@ -179,10 +210,12 @@ int sys_volume_step(int step)
         if (sim_vol > 100) sim_vol = 100;
         return sim_vol;
     }
+    ensure_mixer();
     if (!mixer[0]) return -1;
-    char cmd[160];
-    snprintf(cmd, sizeof cmd, "amixer -q -M sset '%s' %d%%%c unmute >/dev/null 2>&1",
-             mixer, step < 0 ? -step : step, step < 0 ? '-' : '+');
+    char cf[16], cmd[200];
+    card_flag(cf, sizeof cf);
+    snprintf(cmd, sizeof cmd, "amixer %s-q -M sset '%s' %d%%%c unmute >/dev/null 2>&1",
+             cf, mixer, step < 0 ? -step : step, step < 0 ? '-' : '+');
     if (system(cmd) != 0) return -1;
     return sys_volume_get();
 }
@@ -190,9 +223,11 @@ int sys_volume_step(int step)
 bool sys_mute_toggle(void)
 {
     if (g_sim) return sim_mute = !sim_mute;
+    ensure_mixer();
     if (!mixer[0]) return false;
-    char cmd[160];
-    snprintf(cmd, sizeof cmd, "amixer -q sset '%s' toggle >/dev/null 2>&1", mixer);
+    char cf[16], cmd[200];
+    card_flag(cf, sizeof cf);
+    snprintf(cmd, sizeof cmd, "amixer %s-q sset '%s' toggle >/dev/null 2>&1", cf, mixer);
     if (system(cmd) != 0) return g_muted;
     sys_volume_get();
     return g_muted;
