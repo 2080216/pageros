@@ -30,7 +30,7 @@ for f in pageros pageros-store pageros-switch pageros.service pageros-fallback.s
          pageros-hdmi pageros-hdmi-tile hdmi-desktop.desktop \
          pager-usbkbd pager-keyring pager-updates pager-update-apply \
          pager-netctl pager-btctl pager-timectl pager-camera \
-         usb-keyboard.desktop keyring.desktop updates.desktop camera.desktop; do
+         usb-keyboard.desktop keyring.desktop updates.desktop camera_app.desktop; do
   [ -f "$SRC/$f" ] || { echo "missing $SRC/$f"; exit 1; }
 done
 
@@ -78,7 +78,7 @@ rm -f "$TMP"
 install -m 0755 "$SRC/pager-netctl" "$SRC/pager-btctl" "$SRC/pager-timectl" /usr/local/bin/
 # Camera tile (the stock camera_app needs a libcamera version this OS dropped).
 install -m 0755 "$SRC/pager-camera" /usr/local/bin/
-install -m 0644 "$SRC/camera.desktop" /usr/share/pageros/applications/
+install -m 0644 "$SRC/camera_app.desktop" /usr/share/pageros/applications/
 NMCLI="$(command -v nmcli || echo /usr/bin/nmcli)"
 BTCTL="$(command -v bluetoothctl || echo /usr/bin/bluetoothctl)"
 TIMECTL="$(command -v timedatectl || echo /usr/bin/timedatectl)"
