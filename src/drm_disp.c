@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <linux/fb.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -231,8 +232,27 @@ void drm_disp_release(void)
     if (have) seed_fbdev(snap, w, h, pitch);  /* ...then the fbdev write reaches the panel */
 }
 
+/* Wipe the panel to black through /dev/fb0. Call this only while PagerOS is NOT
+ * DRM master (e.g. just before reacquiring), when the fbdev path is live, so it
+ * clears the frame the previous app left the same way the app drew it. */
+static void blank_fbdev(void)
+{
+    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return;
+    struct fb_var_screeninfo v;
+    size_t bytes = (g.w ? (size_t)g.w * (size_t)g.h * 2 : 0);
+    if (!ioctl(fd, FBIOGET_VSCREENINFO, &v))
+        bytes = (size_t)v.xres_virtual * v.yres_virtual * (v.bits_per_pixel / 8);
+    if (bytes) {
+        void *z = calloc(1, bytes);
+        if (z) { if (write(fd, z, bytes) < 0) { /* ignore */ } free(z); }
+    }
+    close(fd);
+}
+
 bool drm_disp_reacquire(void)
 {
     if (g.fd >= 0) return true;
+    blank_fbdev();        /* clear the previous app before we take DRM back */
     return drm_open();
 }
