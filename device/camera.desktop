@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Camera
+Comment=Live preview and photo capture with the Pi camera (rpicam)
+Exec=/usr/local/bin/pager-camera
+Terminal=true
+Icon=pageros:image
+Categories=Utility;Graphics;

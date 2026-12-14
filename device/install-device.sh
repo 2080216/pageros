@@ -29,8 +29,8 @@ for f in pageros pageros-store pageros-switch pageros.service pageros-fallback.s
          pageros-release-splash.path pageros-release-splash.service \
          pageros-hdmi pageros-hdmi-tile hdmi-desktop.desktop \
          pager-usbkbd pager-keyring pager-updates pager-update-apply \
-         pager-netctl pager-btctl pager-timectl \
-         usb-keyboard.desktop keyring.desktop updates.desktop; do
+         pager-netctl pager-btctl pager-timectl pager-camera \
+         usb-keyboard.desktop keyring.desktop updates.desktop camera.desktop; do
   [ -f "$SRC/$f" ] || { echo "missing $SRC/$f"; exit 1; }
 done
 
@@ -76,6 +76,9 @@ rm -f "$TMP"
 # (timedatectl). These run in the terminal from Settings and use sudo for the
 # system tools only. Paths are resolved so the rule matches what the helpers run.
 install -m 0755 "$SRC/pager-netctl" "$SRC/pager-btctl" "$SRC/pager-timectl" /usr/local/bin/
+# Camera tile (the stock camera_app needs a libcamera version this OS dropped).
+install -m 0755 "$SRC/pager-camera" /usr/local/bin/
+install -m 0644 "$SRC/camera.desktop" /usr/share/pageros/applications/
 NMCLI="$(command -v nmcli || echo /usr/bin/nmcli)"
 BTCTL="$(command -v bluetoothctl || echo /usr/bin/bluetoothctl)"
 TIMECTL="$(command -v timedatectl || echo /usr/bin/timedatectl)"

@@ -1,0 +1,31 @@
+#!/bin/sh
+# PagerOS Camera: a few seconds of live preview on the LCD, then a full-res
+# capture, using rpicam (libcamera). Saved to ~/Pictures. The stock camera_app
+# is built for a libcamera version this OS no longer ships, so PagerOS uses the
+# installed rpicam tools instead.
+set -u
+
+if ! command -v rpicam-still >/dev/null 2>&1; then
+  echo "rpicam-still not found (install rpicam-apps)."; sleep 3; exit 1
+fi
+
+DIR="${PAGER_PHOTO_DIR:-$HOME/Pictures}"
+mkdir -p "$DIR" 2>/dev/null || true
+out="$DIR/cam_$(date +%Y%m%d_%H%M%S).jpg"
+
+# Ask PagerOS to hand the panel over so the DRM/KMS preview can use it.
+[ -n "${PAGEROS:-}" ] && { printf '\033]7700;screen\007'; sleep 0.3; }
+
+echo "Live preview - capturing in a few seconds..."
+rpicam-still -t 4000 -o "$out" >/dev/null 2>&1
+rc=$?
+
+if [ "$rc" -eq 0 ] && [ -s "$out" ]; then
+  base=$(basename "$out")
+  command -v pager-notify >/dev/null 2>&1 && pager-notify "Photo saved" "$base" camera
+  echo "Saved $out"
+else
+  command -v pager-notify >/dev/null 2>&1 && pager-notify "Camera failed" "rpicam error $rc" camera
+  echo "Camera failed (rc=$rc)"
+  sleep 3
+fi
