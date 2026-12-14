@@ -205,24 +205,30 @@ lv_display_t *drm_disp_create(const char *path)
     return disp;
 }
 
-/* Before handing over, copy our current frame into the fbdev shadow buffer.
- * When PagerOS drops the display the kernel restores fbdev, and apps that draw
- * via /dev/fb0 take a moment to start: without this the panel shows whatever
- * the previous app left there. */
-static void seed_fbdev(void)
+/* Before handing over, copy our current frame onto the panel through /dev/fb0,
+ * so that during the gap before the app starts drawing the panel shows our
+ * frame, not whatever the previous app left there. The write must happen AFTER
+ * drm_close() drops DRM master: while PagerOS is master the fbdev layer is
+ * inactive and a write to /dev/fb0 never reaches the panel. */
+static void seed_fbdev(const uint8_t *src, int w, int h, uint32_t pitch)
 {
     int fd = open("/dev/fb0", O_WRONLY | O_CLOEXEC);
     if (fd < 0) return;
-    size_t row = (size_t)g.w * 2;
-    for (int y = 0; y < g.h; y++)
-        if (pwrite(fd, g.map + (size_t)y * g.pitch, row, (off_t)(y * row)) != (ssize_t)row) break;
+    size_t row = (size_t)w * 2;
+    for (int y = 0; y < h; y++)
+        if (pwrite(fd, src + (size_t)y * pitch, row, (off_t)(y * row)) != (ssize_t)row) break;
     close(fd);
 }
 
 void drm_disp_release(void)
 {
-    if (g.map) seed_fbdev();
-    drm_close();
+    static uint8_t snap[320 * 170 * 4];
+    int w = g.w, h = g.h;
+    uint32_t pitch = g.pitch;
+    bool have = g.map && (size_t)pitch * (size_t)h <= sizeof snap;
+    if (have) memcpy(snap, g.map, (size_t)pitch * (size_t)h);
+    drm_close();                     /* drop DRM master first... */
+    if (have) seed_fbdev(snap, w, h, pitch);  /* ...then the fbdev write reaches the panel */
 }
 
 bool drm_disp_reacquire(void)
