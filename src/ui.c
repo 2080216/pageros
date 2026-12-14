@@ -37,9 +37,9 @@
 
 #define COLS 5
 #define CELL_W 60
-#define CELL_H 62
+#define CELL_H 64
 #define CELL_GAP 2
-#define GRID_ICON 38
+#define GRID_ICON 48
 #define ROW_H 28
 #define ROW_ICON 20
 
@@ -629,10 +629,11 @@ static void fill_icon(lv_obj_t *box, const item_t *it, int size)
     else if (it->kind == ITEM_STORE) sym = LV_SYMBOL_DOWNLOAD;
     else if (it->kind == ITEM_FOLDER) sym = LV_SYMBOL_DIRECTORY;
     else if (a && !strcmp(a->icon_name, "pageros:terminal")) {
-        /* the built-in terminal: an accent ">_" prompt on a dark tile */
+        /* the built-in terminal: an accent ">_" prompt */
         LV_FONT_DECLARE(font_term)
-        lv_obj_set_style_bg_color(box, lv_color_hex(0x0B0E14), 0);
-        lv_obj_t *l = label(box, size > 30 ? &lv_font_montserrat_20 : &font_term, ">_");
+        const lv_font_t *tf = size >= 44 ? &lv_font_montserrat_28
+                            : size > 30  ? &lv_font_montserrat_20 : &font_term;
+        lv_obj_t *l = label(box, tf, ">_");
         lv_obj_add_style(l, &st_accent_text, 0);
         lv_obj_center(l);
         return;
@@ -644,7 +645,9 @@ static void fill_icon(lv_obj_t *box, const item_t *it, int size)
         snprintf(letter, sizeof letter, "%c", (n[0] >= 'a' && n[0] <= 'z') ? n[0] - 32 : n[0]);
         sym = letter;
     }
-    lv_obj_t *l = label(box, size > 30 ? &lv_font_montserrat_20 : &lv_font_montserrat_12, sym);
+    const lv_font_t *sf = size >= 44 ? &lv_font_montserrat_28
+                        : size > 30  ? &lv_font_montserrat_20 : &lv_font_montserrat_12;
+    lv_obj_t *l = label(box, sf, sym);
     lv_obj_add_style(l, &st_accent_text, 0);
     lv_obj_center(l);
 }
@@ -754,8 +757,8 @@ static void item_create(const item_t *it, int idx)
     if (moving && idx == view_focus_idx) lv_obj_add_style(o, &st_moving, 0);
 
     lv_obj_t *box = plain(o);
-    lv_obj_add_style(box, &st_glass, 0);
     if (cfg.list_view) {
+        lv_obj_add_style(box, &st_glass, 0);
         lv_obj_set_size(o, LV_PCT(100), ROW_H);
         lv_obj_set_size(box, ROW_ICON + 4, ROW_ICON + 4);
         lv_obj_set_style_radius(box, 6, 0);
@@ -772,9 +775,8 @@ static void item_create(const item_t *it, int idx)
         }
     } else {
         lv_obj_set_size(o, CELL_W, CELL_H);
-        lv_obj_set_size(box, GRID_ICON + 4, GRID_ICON + 4);
-        lv_obj_set_style_radius(box, 11, 0);
-        lv_obj_align(box, LV_ALIGN_TOP_MID, 0, 3);
+        lv_obj_set_size(box, GRID_ICON, GRID_ICON);
+        lv_obj_align(box, LV_ALIGN_TOP_MID, 0, 2);
         fill_icon(box, it, GRID_ICON);
         lv_obj_t *nl = label(o, &lv_font_montserrat_10, item_name(it));
         lv_obj_set_size(nl, CELL_W - 4, lv_font_get_line_height(&lv_font_montserrat_10));
