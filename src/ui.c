@@ -127,11 +127,18 @@ static void bar_show(bool show)
     lv_anim_start(&a);
 }
 
+static void ticker_fade(bool show);
+
 static void autohide_tick(lv_timer_t *t)
 {
     (void)t;
-    if (cfg.bar_autohide <= 0) { bar_show(true); return; }
     uint32_t idle = lv_tick_elaps(platform_last_input_tick());
+
+    /* Ticker strip fades out after 3 s of no input, back in on the next key. */
+    if (idle < 250) ticker_fade(true);
+    else if (idle > 3000) ticker_fade(false);
+
+    if (cfg.bar_autohide <= 0) { bar_show(true); return; }
     if (idle < 250) bar_show(true);
     else if (idle > (uint32_t)cfg.bar_autohide * 1000) bar_show(false);
 }
@@ -159,11 +166,21 @@ static void bar_create(void)
 }
 
 /* ---- ticker ---------------------------------------------------------- */
-static lv_obj_t *ticker_l;
+static lv_obj_t *ticker_l, *ticker_strip;
+static bool ticker_vis = true;
+
+static void ticker_fade(bool show)
+{
+    if (!ticker_strip || show == ticker_vis) return;
+    ticker_vis = show;
+    if (show) lv_obj_fade_in(ticker_strip, 160, 0);
+    else      lv_obj_fade_out(ticker_strip, 480, 0);
+}
 
 static void ticker_create(lv_obj_t *scr)
 {
     lv_obj_t *strip = plain(scr);
+    ticker_strip = strip;
     lv_obj_add_style(strip, &st_glass, 0);
     lv_obj_set_style_radius(strip, 0, 0);
     lv_obj_set_style_border_side(strip, LV_BORDER_SIDE_TOP, 0);
@@ -192,6 +209,7 @@ static void ticker_restore(lv_timer_t *t)
 
 void ui_ticker_set(const char *text)
 {
+    ticker_fade(true);
     lv_label_set_text(ticker_l, text);
     if (ticker_timer) lv_timer_reset(ticker_timer);
     else { ticker_timer = lv_timer_create(ticker_restore, 5000, NULL); lv_timer_set_repeat_count(ticker_timer, 1); }
