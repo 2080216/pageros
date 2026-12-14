@@ -142,6 +142,12 @@ static bool drm_open(void)
         drm_close();
         return false;
     }
+    /* Push the cleared (black) buffer to the panel right away. On this MIPI-DBI
+     * panel SETCRTC alone doesn't flush its RAM, so without this the panel keeps
+     * showing the previous app's last frame until LVGL's first redraw. */
+    struct drm_clip_rect full = { 0, 0, (unsigned short)g.w, (unsigned short)g.h };
+    struct drm_mode_fb_dirty_cmd d0 = { .fb_id = g.fb_id, .num_clips = 1, .clips_ptr = (uintptr_t)&full };
+    xioctl(g.fd, DRM_IOCTL_MODE_DIRTYFB, &d0);
     return true;
 }
 
