@@ -152,10 +152,6 @@ static void autohide_tick(lv_timer_t *t)
         if (!g_blanked && idle > (uint32_t)cfg.sleep_secs * 1000) { g_blanked = true; sys_display_blank(true); }
     } else if (g_blanked) sleep_wake();
 
-    /* Ticker strip fades out after 3 s of no input, back in on the next key. */
-    if (idle < 250) ticker_fade(true);
-    else if (idle > 3000) ticker_fade(false);
-
     if (cfg.bar_autohide <= 0) { bar_show(true); return; }
     if (idle < 250) bar_show(true);
     else if (idle > (uint32_t)cfg.bar_autohide * 1000) bar_show(false);
@@ -184,8 +180,11 @@ static void bar_create(void)
 }
 
 /* ---- ticker ---------------------------------------------------------- */
+/* The bottom strip stays hidden; it only appears on demand, for a few seconds:
+ * a short status message (ui_ticker_set), or the key hints when you hold Esc on
+ * the home screen (ui_ticker_hints). */
 static lv_obj_t *ticker_l, *ticker_strip;
-static bool ticker_vis = true;
+static bool ticker_vis;
 
 static void ticker_fade(bool show)
 {
@@ -209,31 +208,38 @@ static void ticker_create(lv_obj_t *scr)
     lv_label_set_long_mode(ticker_l, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_anim_duration(ticker_l, lv_anim_speed_clamped(32, 300, 10000), 0);
     lv_obj_align(ticker_l, LV_ALIGN_LEFT_MID, 6, 0);
+    lv_obj_set_style_opa(strip, LV_OPA_TRANSP, 0);   /* start hidden */
 }
 
-/* The ticker shows the key hints; short messages replace them for 5 s. */
 static const char *TICKER_HINTS =
     "Enter: open   " LV_SYMBOL_BULLET "   Tab: move / folders   " LV_SYMBOL_BULLET "   Esc: back   "
-    LV_SYMBOL_BULLET "   hold Tab: alerts   " LV_SYMBOL_BULLET "   hold Esc: home   " LV_SYMBOL_BULLET
+    LV_SYMBOL_BULLET "   hold Tab: alerts   " LV_SYMBOL_BULLET "   hold Esc: home / hints   " LV_SYMBOL_BULLET
     "   in an app hold Q: quit, S: pause   " LV_SYMBOL_BULLET
     "   Ctrl+" LV_SYMBOL_UP LV_SYMBOL_DOWN ": volume   " LV_SYMBOL_BULLET
     "   Alt+" LV_SYMBOL_UP LV_SYMBOL_DOWN ": brightness";
 static lv_timer_t *ticker_timer;
 
-static void ticker_restore(lv_timer_t *t)
+static void ticker_hide_cb(lv_timer_t *t)
 {
     (void)t;
     ticker_timer = NULL;
-    lv_label_set_text(ticker_l, TICKER_HINTS);
+    ticker_fade(false);
 }
 
-void ui_ticker_set(const char *text)
+/* Show the strip with some text, then fade it out after ms. */
+static void ticker_flash(const char *text, uint32_t ms)
 {
-    ticker_fade(true);
+    if (!ticker_l) return;
     lv_label_set_text(ticker_l, text);
-    if (ticker_timer) lv_timer_reset(ticker_timer);
-    else { ticker_timer = lv_timer_create(ticker_restore, 5000, NULL); lv_timer_set_repeat_count(ticker_timer, 1); }
+    ticker_fade(true);
+    if (ticker_timer) { lv_timer_set_period(ticker_timer, ms); lv_timer_reset(ticker_timer); }
+    else { ticker_timer = lv_timer_create(ticker_hide_cb, ms, NULL); lv_timer_set_repeat_count(ticker_timer, 1); }
 }
+
+void ui_ticker_set(const char *text) { ticker_flash(text, 5000); }
+
+/* Key hints on demand: hold Esc on the home screen. */
+static void ui_ticker_hints(void) { ticker_flash(TICKER_HINTS, 6000); }
 
 /* ---- OSD (brightness / volume) --------------------------------------- */
 static lv_obj_t *osd, *osd_icon, *osd_bar, *osd_val;
@@ -283,6 +289,7 @@ static void osd_create(void)
 }
 
 static void ui_go_home(void);
+static void ui_esc_long(void);
 static void notif_open(void);
 static bool sleep_wake(void);   /* true if the key only woke the screen */
 
@@ -294,7 +301,7 @@ bool ui_hotkey(int code, int mods)
     /* Long-press gestures (the platform layer sets MOD_LONG when a bare key is
      * held): Esc -> home, Tab -> notifications, Q -> quit app, S -> pause app. */
     if (mods & MOD_LONG) {
-        if (code == KEY_ESC) { ui_go_home(); return true; }
+        if (code == KEY_ESC) { ui_esc_long(); return true; }
         if (code == KEY_TAB) { notif_open(); return true; }
         if (code == KEY_Q && apps_running()) { apps_stop(); return true; }
         if (code == KEY_S && apps_running()) {
@@ -744,6 +751,14 @@ static void ui_go_home(void)
     if (cur_page != PAGE_VIEW) show_page(PAGE_VIEW);
     if (view_folder[0]) leave_folder();
     else { view_build(0); lv_group_focus_obj(lv_obj_get_child(view, 0)); }
+}
+
+/* Hold Esc: on the home screen (nothing to go back from) reveal the key hints;
+ * anywhere else, jump home. */
+static void ui_esc_long(void)
+{
+    if (cur_page == PAGE_VIEW && !view_folder[0] && !popup) ui_ticker_hints();
+    else ui_go_home();
 }
 
 /* ---- notifications panel --------------------------------------------- */
