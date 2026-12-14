@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+# USB Keyboard: type live from the CardputerZero into a connected computer over
+# USB (HID). Reuses usbtools' usb-gadget-helper to bring up the gadget, then
+# sends each key you press to the host. Fn+Esc (PagerOS) stops it.
+# Authorized use only: this types into whatever computer is plugged in.
+import os, sys, time, subprocess, termios, tty, select
+
+HELPER = "/usr/local/bin/usb-gadget-helper"
+MOD = {0x02: "shift"}
+CH = {}
+for i, c in enumerate("abcdefghijklmnopqrstuvwxyz"): CH[c] = (0, 0x04 + i)
+for i, c in enumerate("1234567890"): CH[c] = (0, 0x1e + i)
+CH.update({"\n": (0, 0x28), "\r": (0, 0x28), "\t": (0, 0x2b), " ": (0, 0x2c),
+           "-": (0, 0x2d), "=": (0, 0x2e), "[": (0, 0x2f), "]": (0, 0x30),
+           "\\": (0, 0x31), ";": (0, 0x33), "'": (0, 0x34), "`": (0, 0x35),
+           ",": (0, 0x36), ".": (0, 0x37), "/": (0, 0x38), "\x7f": (0, 0x2a),
+           "\x08": (0, 0x2a)})
+for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ": CH[c] = (0x02, CH[c.lower()][1])
+for s, base in zip("!@#$%^&*()", "1234567890"): CH[s] = (0x02, CH[base][1])
+for s, base in zip('_+{}|:"~<>?', r"-=[]\;'`,./"): CH[s] = (0x02, CH[base][1])
+
+def sh(*a):
+    return subprocess.run(a, capture_output=True, text=True)
+
+def main():
+    print("\033[1mUSB Keyboard\033[0m")
+    if not os.path.exists(HELPER):
+        print("\nNeeds the usbtools app installed (usb-gadget-helper).")
+        print("Install usbtools, then open this again."); time.sleep(5); return 1
+    print("Starting USB gadget...")
+    r = sh("sudo", "-n", HELPER, "on")
+    sys.stdout.write(r.stdout + r.stderr)
+    if r.returncode != 0:
+        print("\nCould not start the USB gadget (see above)."); time.sleep(5); return 1
+    # find the HID device
+    dev = sh("sudo", "-n", HELPER, "hiddev").stdout.strip()
+    for _ in range(20):
+        if dev and os.path.exists(dev): break
+        time.sleep(0.2); dev = sh("sudo", "-n", HELPER, "hiddev").stdout.strip()
+    if not dev or not os.path.exists(dev):
+        print("\nNo HID device yet - plug CardPager into a computer, then reopen."); time.sleep(5); return 1
+    # the hidg node is root-owned; have the helper hand it to us
+    claim = sh("sudo", "-n", HELPER, "hidclaim")
+    if claim.returncode == 0 and claim.stdout.strip():
+        dev = claim.stdout.strip()
+    try:
+        fd = os.open(dev, os.O_WRONLY)
+    except OSError as e:
+        print("\nCan't open %s (%s)." % (dev, e)); time.sleep(5); return 1
+    print("\n\033[32mReady\033[0m - type to send to the host. Fn+Esc to stop.\n")
+    old = termios.tcgetattr(0); tty.setcbreak(0)
+    try:
+        while True:
+            r, _, _ = select.select([0], [], [], 0.5)
+            if not r: continue
+            c = os.read(0, 1).decode("latin-1", "ignore")
+            if not c: continue
+            m, k = CH.get(c, (None, None))
+            if k is None: continue
+            os.write(fd, bytes([m, 0, k, 0, 0, 0, 0, 0]))
+            os.write(fd, bytes(8))  # release
+            sys.stdout.write(c if c not in "\r\n" else "\n"); sys.stdout.flush()
+    finally:
+        termios.tcsetattr(0, termios.TCSADRAIN, old); os.close(fd)
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

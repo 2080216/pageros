@@ -1,0 +1,53 @@
+#!/bin/sh
+# Keyring: a small encrypted secrets vault (Wi-Fi passwords, API keys like
+# WiGLE, tokens). One AES-256 file, unlocked with a master passphrase, kept
+# only in RAM while open. Nothing leaves the device. Fn+Esc closes it.
+VAULT="$HOME/.config/pageros/keyring.enc"
+mkdir -p "$(dirname "$VAULT")"; chmod 700 "$(dirname "$VAULT")" 2>/dev/null || true
+SHM="${XDG_RUNTIME_DIR:-/dev/shm}"; [ -d "$SHM" ] || SHM=/tmp
+PT="$(mktemp "$SHM/keyring.XXXXXX")"; PF="$(mktemp "$SHM/kpass.XXXXXX")"
+chmod 600 "$PT" "$PF"
+cleanup(){ dd if=/dev/urandom of="$PT" bs=1 count=$(wc -c <"$PT" 2>/dev/null||echo 0) 2>/dev/null; rm -f "$PT" "$PF"; }
+trap cleanup EXIT INT TERM
+
+dec(){ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "$VAULT" -pass file:"$PF" 2>/dev/null; }
+enc(){ openssl enc -e -aes-256-cbc -pbkdf2 -iter 200000 -out "$VAULT" -pass file:"$PF" 2>/dev/null; chmod 600 "$VAULT"; }
+
+printf '\033[1mKeyring\033[0m  (secrets vault)\n'
+command -v openssl >/dev/null 2>&1 || { echo "openssl not installed."; sleep 4; exit 1; }
+
+if [ -s "$VAULT" ]; then printf 'Master passphrase: '; else printf 'New vault - set a master passphrase: '; fi
+stty -echo 2>/dev/null; read -r PASS; stty echo 2>/dev/null; echo
+printf '%s' "$PASS" > "$PF"; PASS=
+
+if [ -s "$VAULT" ]; then
+  if ! dec > "$PT"; then echo "Wrong passphrase."; sleep 3; exit 1; fi
+else
+  : > "$PT"; enc < "$PT"; echo "Vault created."
+fi
+
+while :; do
+  n=$(grep -c . "$PT" 2>/dev/null); : "${n:=0}"
+  printf '\n%s secret(s). [l]ist  [s]how  [a]dd  [d]elete  [q]uit: ' "$n"
+  read -r cmd rest
+  case "$cmd" in
+    l|list) echo "---"; cut -f1 "$PT" | sed 's/^/  /'; echo "---" ;;
+    s|show)
+      [ -n "$rest" ] || { printf 'name: '; read -r rest; }
+      v=$(awk -F'\t' -v k="$rest" '$1==k{sub(/^[^\t]*\t/,""); print; found=1} END{exit !found}' "$PT") \
+        && printf '  %s = %s\n' "$rest" "$v" || echo "  no such secret: $rest" ;;
+    a|add)
+      [ -n "$rest" ] || { printf 'name: '; read -r rest; }
+      printf 'value (hidden): '; stty -echo 2>/dev/null; read -r val; stty echo 2>/dev/null; echo
+      grep -v -P "^\Q$rest\E\t" "$PT" 2>/dev/null > "$PT.n" || grep -v "^$rest	" "$PT" > "$PT.n" 2>/dev/null || : > "$PT.n"
+      printf '%s\t%s\n' "$rest" "$val" >> "$PT.n"; mv "$PT.n" "$PT"; val=
+      enc < "$PT"; echo "  saved $rest" ;;
+    d|delete|rm)
+      [ -n "$rest" ] || { printf 'name: '; read -r rest; }
+      grep -v "^$rest	" "$PT" > "$PT.n" 2>/dev/null; mv "$PT.n" "$PT"
+      enc < "$PT"; echo "  deleted $rest" ;;
+    q|quit|"") break ;;
+    *) echo "  ?" ;;
+  esac
+done
+echo "Locked."

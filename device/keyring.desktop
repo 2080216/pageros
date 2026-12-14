@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Keyring
+Comment=Encrypted secrets vault (Wi-Fi, API keys, tokens)
+Exec=/usr/local/bin/pager-keyring
+Icon=pageros:key
+Terminal=true

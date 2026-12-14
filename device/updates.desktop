@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Updates
+Comment=Update the OS, PagerOS and your apps
+Exec=/usr/local/bin/pager-updates
+Icon=pageros:update
+Terminal=true

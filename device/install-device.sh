@@ -8,7 +8,9 @@
 # /etc/systemd/system/pageros-release-splash.{path,service} (stops M5's boot
 # logo, which otherwise keeps the LCD until the stock launcher starts),
 # /usr/local/bin/pageros-hdmi(-tile), the HDMI Desktop tile and
-# /etc/sudoers.d/pageros-hdmi (only: systemctl enable|disable --now lightdm). The stock M5 launcher
+# /etc/sudoers.d/pageros-hdmi (systemctl enable|disable --now lightdm), the USB
+# Keyboard / Keyring / Updates tiles and /etc/sudoers.d/pageros-updates (only:
+# /usr/local/bin/pager-update-apply). The stock M5 launcher
 # (APPLaunch) is left installed; it is masked for the user so it doesn't start.
 # Undo: pageros-switch stock (as the user), or Settings > Stock M5 launcher.
 set -euo pipefail
@@ -25,7 +27,9 @@ done
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for f in pageros pageros-store pageros-switch pageros.service pageros-fallback.service \
          pageros-release-splash.path pageros-release-splash.service \
-         pageros-hdmi pageros-hdmi-tile hdmi-desktop.desktop; do
+         pageros-hdmi pageros-hdmi-tile hdmi-desktop.desktop \
+         pager-usbkbd pager-keyring pager-updates pager-update-apply \
+         usb-keyboard.desktop keyring.desktop updates.desktop; do
   [ -f "$SRC/$f" ] || { echo "missing $SRC/$f"; exit 1; }
 done
 
@@ -55,6 +59,16 @@ cat > "$TMP" <<RULE
 $APP_USER ALL=(root) NOPASSWD: /usr/bin/systemctl enable --now lightdm.service, /usr/bin/systemctl disable --now lightdm.service
 RULE
 if visudo -cqf "$TMP"; then install -m 0440 "$TMP" /etc/sudoers.d/pageros-hdmi; else echo "    sudoers rule failed validation; skipped"; fi
+rm -f "$TMP"
+
+# Tiles: USB Keyboard (live HID typing), Keyring (secrets vault), Updates.
+install -m 0755 "$SRC/pager-usbkbd" "$SRC/pager-keyring" "$SRC/pager-updates" /usr/local/bin/
+install -m 0755 "$SRC/pager-update-apply" /usr/local/bin/
+install -m 0644 "$SRC/usb-keyboard.desktop" "$SRC/keyring.desktop" "$SRC/updates.desktop" /usr/share/pageros/applications/
+# The Updates tile runs its privileged steps through one root helper only.
+TMP="$(mktemp)"
+echo "$APP_USER ALL=(root) NOPASSWD: /usr/local/bin/pager-update-apply" > "$TMP"
+if visudo -cqf "$TMP"; then install -m 0440 "$TMP" /etc/sudoers.d/pageros-updates; else echo "    updates sudoers rule failed validation; skipped"; fi
 rm -f "$TMP"
 
 echo "[2/3] Linger for $APP_USER (launcher runs from boot)"

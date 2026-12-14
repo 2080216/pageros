@@ -568,6 +568,10 @@ static const char *named_icon(const char *n)
         {"power", LV_SYMBOL_POWER}, {"bell", LV_SYMBOL_BELL}, {"home", LV_SYMBOL_HOME},
         {"download", LV_SYMBOL_DOWNLOAD}, {"upload", LV_SYMBOL_UPLOAD}, {"eye", LV_SYMBOL_EYE_OPEN},
         {"edit", LV_SYMBOL_EDIT}, {"list", LV_SYMBOL_LIST}, {"refresh", LV_SYMBOL_REFRESH},
+        {"hard-drive", LV_SYMBOL_USB}, {"drive", LV_SYMBOL_USB}, {"eject", LV_SYMBOL_UP},
+        {"file-code", LV_SYMBOL_LIST}, {"file", LV_SYMBOL_LIST}, {"keyboard", LV_SYMBOL_KEYBOARD},
+        {"key", LV_SYMBOL_SETTINGS}, {"keyring", LV_SYMBOL_SETTINGS}, {"lock", LV_SYMBOL_SETTINGS},
+        {"update", LV_SYMBOL_REFRESH}, {"updates", LV_SYMBOL_REFRESH},
     };
     for (size_t i = 0; i < sizeof map / sizeof map[0]; i++)
         if (!strcmp(n, map[i].name)) return map[i].sym;

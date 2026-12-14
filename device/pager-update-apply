@@ -1,0 +1,37 @@
+#!/bin/sh
+# Root helper for the Updates tile. Does the privileged steps only.
+#   pager-update-apply <username>
+set -u
+APP_USER="${1:-pi}"
+HOME_DIR=$(getent passwd "$APP_USER" | cut -d: -f6)
+RUNU(){ sudo -u "$APP_USER" "$@"; }
+restart=0
+
+echo "== OS packages =="
+if apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; then echo "OS packages up to date."
+else echo "(apt step had problems - check network)"; fi
+
+echo
+echo "== PagerOS & apps =="
+STAGE="$HOME_DIR/pageros-update"
+if [ -d "$STAGE" ]; then
+  if [ -f "$STAGE/pageros" ]; then
+    install -m 0755 "$STAGE/pageros" /usr/local/lib/pageros/pageros && { echo "Installed new PagerOS build."; restart=1; }
+  fi
+  for a in "$STAGE"/*/install.sh; do
+    [ -f "$a" ] || continue
+    echo "-- $(basename "$(dirname "$a")")"
+    bash "$a" --user "$APP_USER" || echo "   (that app's installer reported an error)"
+  done
+  echo "Applied staged update; clearing $STAGE."
+  rm -rf "$STAGE"
+else
+  echo "Nothing staged at $STAGE (the hub puts updates there)."
+fi
+
+if [ "$restart" -eq 1 ]; then
+  echo "Restarting PagerOS..."
+  RUNU env XDG_RUNTIME_DIR="/run/user/$(id -u "$APP_USER")" systemctl --user restart pageros.service 2>/dev/null &
+  exit 10
+fi
+exit 0

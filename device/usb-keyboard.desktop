@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=USB Keyboard
+Comment=Type live into a connected computer over USB
+Exec=/usr/local/bin/pager-usbkbd
+Icon=pageros:keyboard
+Terminal=true

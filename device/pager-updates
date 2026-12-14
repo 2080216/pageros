@@ -1,0 +1,14 @@
+#!/bin/sh
+# Updates: refresh the OS packages, and apply any PagerOS/app update staged on
+# the device at ~/pageros-update/ (the hub drops a new build + app trees there).
+# Runs the privileged steps through one root helper. Fn+Esc closes it.
+printf '\033[1mUpdates\033[0m\n'
+HELPER=/usr/local/bin/pager-update-apply
+[ -x "$HELPER" ] || { echo "Updater helper missing (reinstall PagerOS)."; sleep 4; exit 1; }
+sudo -n "$HELPER" "$(id -un)"
+rc=$?
+echo
+if [ $rc -eq 0 ]; then echo "\033[32mUpdate finished.\033[0m"
+elif [ $rc -eq 10 ]; then echo "\033[32mPagerOS was updated - it will restart.\033[0m"
+else echo "Update ended with errors (see above)."; fi
+printf '\n[ Fn+Esc to close ]'; sleep 6
