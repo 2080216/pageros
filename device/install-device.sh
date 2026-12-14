@@ -29,6 +29,7 @@ for f in pageros pageros-store pageros-switch pageros.service pageros-fallback.s
          pageros-release-splash.path pageros-release-splash.service \
          pageros-hdmi pageros-hdmi-tile hdmi-desktop.desktop \
          pager-usbkbd pager-keyring pager-updates pager-update-apply \
+         pager-netctl pager-btctl pager-timectl \
          usb-keyboard.desktop keyring.desktop updates.desktop; do
   [ -f "$SRC/$f" ] || { echo "missing $SRC/$f"; exit 1; }
 done
@@ -69,6 +70,20 @@ install -m 0644 "$SRC/usb-keyboard.desktop" "$SRC/keyring.desktop" "$SRC/updates
 TMP="$(mktemp)"
 echo "$APP_USER ALL=(root) NOPASSWD: /usr/local/bin/pager-update-apply" > "$TMP"
 if visudo -cqf "$TMP"; then install -m 0440 "$TMP" /etc/sudoers.d/pageros-updates; else echo "    updates sudoers rule failed validation; skipped"; fi
+rm -f "$TMP"
+
+# Settings pages: Network (nmcli), Bluetooth (bluetoothctl), Date & time
+# (timedatectl). These run in the terminal from Settings and use sudo for the
+# system tools only. Paths are resolved so the rule matches what the helpers run.
+install -m 0755 "$SRC/pager-netctl" "$SRC/pager-btctl" "$SRC/pager-timectl" /usr/local/bin/
+NMCLI="$(command -v nmcli || echo /usr/bin/nmcli)"
+BTCTL="$(command -v bluetoothctl || echo /usr/bin/bluetoothctl)"
+TIMECTL="$(command -v timedatectl || echo /usr/bin/timedatectl)"
+TMP="$(mktemp)"
+cat > "$TMP" <<RULE
+$APP_USER ALL=(root) NOPASSWD: $NMCLI, $BTCTL, $TIMECTL
+RULE
+if visudo -cqf "$TMP"; then install -m 0440 "$TMP" /etc/sudoers.d/pageros-settings; else echo "    settings sudoers rule failed validation; skipped"; fi
 rm -f "$TMP"
 
 echo "[2/3] Linger for $APP_USER (launcher runs from boot)"

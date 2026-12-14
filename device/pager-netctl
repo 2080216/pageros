@@ -1,0 +1,85 @@
+#!/bin/sh
+# PagerOS network settings (terminal). Wi-Fi scan/connect and LAN status via
+# NetworkManager. Opened from Settings > Network. Authorized use on your own
+# devices: this changes the network the CardputerZero is on.
+set -u
+
+NM() { sudo -n nmcli "$@" 2>/dev/null || nmcli "$@"; }
+pause() { printf '\n[ Enter to continue ]'; read -r _ || true; }
+
+have() { command -v nmcli >/dev/null 2>&1; }
+if ! have; then
+  echo "nmcli (NetworkManager) is not installed."
+  echo "Install it with:  sudo apt install network-manager"
+  pause; exit 1
+fi
+
+status() {
+  echo "== Network status =="
+  dev=$(NM -t -f DEVICE,TYPE,STATE,CONNECTION device status | sed 's/:/  /g')
+  printf '%s\n' "$dev"
+  echo
+  ssid=$(NM -t -f ACTIVE,SSID device wifi list 2>/dev/null | awk -F: '$1=="yes"{print $2; exit}')
+  [ -n "$ssid" ] && echo "Wi-Fi SSID : $ssid"
+  for i in $(NM -t -f DEVICE device status | cut -d: -f1); do
+    ip=$(ip -4 addr show "$i" 2>/dev/null | awk '/inet /{print $2; exit}')
+    [ -n "$ip" ] && echo "$i : $ip"
+  done
+}
+
+scan_connect() {
+  echo "Scanning Wi-Fi..."
+  NM device wifi rescan >/dev/null 2>&1
+  i=0
+  # Build a numbered list of SSID / security / signal.
+  OLDIFS=$IFS; IFS='
+'
+  set --
+  for line in $(NM -t -f SSID,SECURITY,SIGNAL device wifi list 2>/dev/null | awk -F: '$1!=""'); do
+    i=$((i+1)); set -- "$@" "$line"
+    ssid=$(printf '%s' "$line" | cut -d: -f1)
+    sec=$(printf '%s' "$line" | cut -d: -f2)
+    sig=$(printf '%s' "$line" | cut -d: -f3)
+    printf '%2d) %-24s %-10s %s%%\n' "$i" "$ssid" "${sec:-open}" "$sig"
+  done
+  IFS=$OLDIFS
+  [ "$i" -eq 0 ] && { echo "No networks found."; return; }
+  printf 'Pick a number (Enter to cancel): '; read -r n || return
+  [ -z "${n:-}" ] && return
+  case "$n" in *[!0-9]*) echo "Not a number."; return;; esac
+  [ "$n" -ge 1 ] && [ "$n" -le "$i" ] || { echo "Out of range."; return; }
+  sel=$(eval "printf '%s' \"\${$n}\"")
+  ssid=$(printf '%s' "$sel" | cut -d: -f1)
+  sec=$(printf '%s' "$sel" | cut -d: -f2)
+  if [ -n "$sec" ]; then
+    printf 'Password for "%s": ' "$ssid"
+    stty -echo 2>/dev/null; read -r pw || true; stty echo 2>/dev/null; echo
+    echo "Connecting..."
+    if NM device wifi connect "$ssid" password "$pw"; then echo "Connected."; else echo "Failed."; fi
+  else
+    echo "Connecting..."
+    if NM device wifi connect "$ssid"; then echo "Connected."; else echo "Failed."; fi
+  fi
+}
+
+while :; do
+  clear 2>/dev/null
+  echo "=== PagerOS Network ==="
+  status
+  echo
+  echo "1) Scan & connect Wi-Fi"
+  echo "2) Disconnect Wi-Fi"
+  echo "3) Wi-Fi radio on/off"
+  echo "4) Refresh"
+  echo "q) Quit"
+  printf '> '; read -r c || break
+  case "$c" in
+    1) scan_connect; pause ;;
+    2) dev=$(NM -t -f DEVICE,TYPE device status | awk -F: '$2=="wifi"{print $1; exit}')
+       [ -n "$dev" ] && NM device disconnect "$dev"; pause ;;
+    3) on=$(NM -t radio wifi); if [ "$on" = enabled ]; then NM radio wifi off; else NM radio wifi on; fi; pause ;;
+    4) : ;;
+    q|Q|"") break ;;
+    *) ;;
+  esac
+done

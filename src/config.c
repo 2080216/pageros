@@ -58,6 +58,7 @@ void config_load(void)
         else if (!strcmp(line, "view")) cfg.list_view = !strcmp(v, "list");
         else if (!strcmp(line, "term_text")) cfg.term_large = strcmp(v, "small") != 0;
         else if (!strcmp(line, "accent")) cfg.accent = (unsigned)strtoul(v[0] == '#' ? v + 1 : v, NULL, 16);
+        else if (!strcmp(line, "sleep_secs")) cfg.sleep_secs = atoi(v);
     }
     fclose(f);
 }
@@ -75,8 +76,8 @@ void config_save(void)
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
     FILE *f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "# PagerOS settings\nwallpaper=%s\nbar_autohide=%d\naccent=#%06X\nview=%s\nterm_text=%s\n",
+    fprintf(f, "# PagerOS settings\nwallpaper=%s\nbar_autohide=%d\naccent=#%06X\nview=%s\nterm_text=%s\nsleep_secs=%d\n",
             cfg.wallpaper, cfg.bar_autohide, cfg.accent & 0xFFFFFF, cfg.list_view ? "list" : "grid",
-            cfg.term_large ? "large" : "small");
+            cfg.term_large ? "large" : "small", cfg.sleep_secs);
     if (fclose(f) == 0) rename(tmp, p);
 }

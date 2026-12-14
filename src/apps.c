@@ -180,6 +180,7 @@ int apps_scan(void)
 
 /* ---- running an app --------------------------------------------------- */
 static pid_t g_pid;
+static bool g_paused;
 static int g_pty = -1;
 static app_t g_cur;
 static app_exit_cb_t g_on_exit;
@@ -276,6 +277,7 @@ static void watch_cb(lv_timer_t *t)
     }
     if (g_pty >= 0) { close(g_pty); g_pty = -1; }
     g_pid = 0;
+    g_paused = false;
     g_kill_at = 0;
     lv_timer_delete(t);
     g_watch = NULL;
@@ -291,10 +293,22 @@ static void watch_cb(lv_timer_t *t)
 void apps_stop(void)
 {
     if (g_pid <= 0) return;
+    if (g_paused) { kill(-g_pid, SIGCONT); g_paused = false; }  /* can't die while stopped */
     kill(-g_pid, SIGTERM);
     kill(-g_pid, SIGHUP);
     g_kill_at = lv_tick_get() + 3000;
 }
+
+/* Freeze / resume the running app (long-press S). Returns true if now paused. */
+bool apps_pause_toggle(void)
+{
+    if (g_pid <= 0) return false;
+    g_paused = !g_paused;
+    kill(-g_pid, g_paused ? SIGSTOP : SIGCONT);
+    return g_paused;
+}
+
+bool apps_paused(void) { return g_paused; }
 
 bool apps_launch(const app_t *app, app_exit_cb_t on_exit)
 {

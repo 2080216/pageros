@@ -28,6 +28,7 @@
 #include "lvgl.h"
 #include "platform.h"
 #include "sys.h"
+#include "notify.h"
 #include "wallpaper.h"
 
 #define BAR_H 18
@@ -129,10 +130,27 @@ static void bar_show(bool show)
 
 static void ticker_fade(bool show);
 
+static bool g_blanked;
+
+/* The first key after the screen sleeps only wakes it (see ui_hotkey). */
+static bool sleep_wake(void)
+{
+    if (!g_blanked) return false;
+    g_blanked = false;
+    sys_display_blank(false);
+    return true;
+}
+
 static void autohide_tick(lv_timer_t *t)
 {
     (void)t;
     uint32_t idle = lv_tick_elaps(platform_last_input_tick());
+
+    /* Screen sleep: blank the backlight after the chosen idle time (not while an
+     * app owns the panel). A keypress wakes it via sleep_wake(). */
+    if (cfg.sleep_secs > 0 && !apps_running()) {
+        if (!g_blanked && idle > (uint32_t)cfg.sleep_secs * 1000) { g_blanked = true; sys_display_blank(true); }
+    } else if (g_blanked) sleep_wake();
 
     /* Ticker strip fades out after 3 s of no input, back in on the next key. */
     if (idle < 250) ticker_fade(true);
@@ -196,7 +214,9 @@ static void ticker_create(lv_obj_t *scr)
 /* The ticker shows the key hints; short messages replace them for 5 s. */
 static const char *TICKER_HINTS =
     "Enter: open   " LV_SYMBOL_BULLET "   Tab: move / folders   " LV_SYMBOL_BULLET "   Esc: back   "
-    LV_SYMBOL_BULLET "   Ctrl+" LV_SYMBOL_UP LV_SYMBOL_DOWN ": volume   " LV_SYMBOL_BULLET
+    LV_SYMBOL_BULLET "   hold Tab: alerts   " LV_SYMBOL_BULLET "   hold Esc: home   " LV_SYMBOL_BULLET
+    "   in an app hold Q: quit, S: pause   " LV_SYMBOL_BULLET
+    "   Ctrl+" LV_SYMBOL_UP LV_SYMBOL_DOWN ": volume   " LV_SYMBOL_BULLET
     "   Alt+" LV_SYMBOL_UP LV_SYMBOL_DOWN ": brightness";
 static lv_timer_t *ticker_timer;
 
@@ -262,8 +282,29 @@ static void osd_create(void)
     lv_obj_add_flag(osd, LV_OBJ_FLAG_HIDDEN);
 }
 
+static void ui_go_home(void);
+static void notif_open(void);
+static bool sleep_wake(void);   /* true if the key only woke the screen */
+
 bool ui_hotkey(int code, int mods)
 {
+    /* A blanked screen: the first key just wakes it, nothing else. */
+    if (sleep_wake()) return true;
+
+    /* Long-press gestures (the platform layer sets MOD_LONG when a bare key is
+     * held): Esc -> home, Tab -> notifications, Q -> quit app, S -> pause app. */
+    if (mods & MOD_LONG) {
+        if (code == KEY_ESC) { ui_go_home(); return true; }
+        if (code == KEY_TAB) { notif_open(); return true; }
+        if (code == KEY_Q && apps_running()) { apps_stop(); return true; }
+        if (code == KEY_S && apps_running()) {
+            bool p = apps_pause_toggle();
+            osd_show(p ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY, p ? 0 : 100);
+            return true;
+        }
+        return false;
+    }
+
     bool up = code == KEY_UP || code == KEY_F;      /* CardputerZero: arrow up = F */
     bool down = code == KEY_DOWN || code == KEY_X;  /* arrow down = X */
     /* In the terminal, Ctrl+letters belong to the app: the Ctrl hotkeys need Fn there. */
@@ -330,11 +371,18 @@ static void on_app_exit(const app_t *app, int status)
     }
     /* An app that dies at once with an error usually couldn't start: say so. */
     bool failed = status < 0 || (WIFEXITED(status) && WEXITSTATUS(status) != 0);
-    if (failed && lv_tick_elaps(launch_tick) < 4000) {
-        char msg[128];
-        lv_snprintf(msg, sizeof msg, "%s couldn't start (error %d)", app->name,
-                    status < 0 ? -1 : WEXITSTATUS(status));
-        ui_ticker_set(msg);
+    if (failed) {
+        int ec = status < 0 ? -1 : WEXITSTATUS(status);
+        bool at_start = lv_tick_elaps(launch_tick) < 4000;
+        char body[96];
+        lv_snprintf(body, sizeof body, "%s (error %d)",
+                    at_start ? "Couldn't start" : "Stopped unexpectedly", ec);
+        notify_add(app->name, body, app->id);
+        if (at_start) {
+            char msg[128];
+            lv_snprintf(msg, sizeof msg, "%s couldn't start (error %d)", app->name, ec);
+            ui_ticker_set(msg);
+        }
     }
 }
 
@@ -689,6 +737,56 @@ static void leave_folder(void)
     slide(view, -40, 0, LV_OPA_TRANSP, LV_OPA_COVER, false);
 }
 
+/* Long-press Esc: jump straight to the home screen from anywhere in the UI. */
+static void ui_go_home(void)
+{
+    popup_close();
+    if (cur_page != PAGE_VIEW) show_page(PAGE_VIEW);
+    if (view_folder[0]) leave_folder();
+    else { view_build(0); lv_group_focus_obj(lv_obj_get_child(view, 0)); }
+}
+
+/* ---- notifications panel --------------------------------------------- */
+static void notif_cb(int choice)
+{
+    if (choice < 0) return;                 /* cancelled */
+    int n = notify_count();
+    if (choice >= n) { notify_clear(); return; }   /* "Clear all" row */
+    const notif_t *e = notify_get(choice);
+    char id[96] = "";
+    if (e) snprintf(id, sizeof id, "%s", e->app_id);
+    notify_remove(choice);                  /* selecting dismisses it */
+    if (id[0]) {
+        const app_t *a = apps_find(id);
+        if (a) launch(a);
+    }
+}
+
+static void notif_open(void)
+{
+    int n = notify_count();
+    notify_mark_all_read();                 /* viewing clears the badge */
+    static char rows[33][90];
+    static const char *items[33];
+    if (n == 0) {
+        snprintf(rows[0], sizeof rows[0], "No notifications");
+        items[0] = rows[0];
+        popup_menu("Notifications", items, 1, notif_cb);
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        const notif_t *e = notify_get(i);
+        snprintf(rows[i], sizeof rows[i], "%s%s%s", e->title,
+                 e->body[0] ? " - " : "", e->body);
+        items[i] = rows[i];
+    }
+    snprintf(rows[n], sizeof rows[n], LV_SYMBOL_TRASH "  Clear all");
+    items[n] = rows[n];
+    char title[32];
+    snprintf(title, sizeof title, "Notifications (%d)", n);
+    popup_menu(title, items, n + 1, notif_cb);
+}
+
 static void item_key(lv_event_t *e)
 {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
@@ -1001,10 +1099,12 @@ static void item_options(int idx)
 }
 
 /* ---- settings -------------------------------------------------------- */
-enum { S_VIEW, S_WALLPAPER, S_BAR, S_ACCENT, S_TERM, S_RESCAN, S_STOCK, S_BACK, S_N };
+enum { S_VIEW, S_WALLPAPER, S_BAR, S_ACCENT, S_TERM, S_SLEEP,
+       S_NETWORK, S_BLUETOOTH, S_DATETIME, S_RESCAN, S_STOCK, S_BACK, S_N };
 static lv_obj_t *set_val[S_N];
 
 static const int BAR_CHOICES[] = { 0, 2, 4, 8, 15 };
+static const int SLEEP_CHOICES[] = { 0, 30, 60, 120, 300, 600 };
 static const unsigned ACCENTS[] = { 0x2EE6C5, 0xFF7A3D, 0x7B5CFF, 0xFFC857, 0x5BE37D, 0xFF5C8A, 0x3DA5FF };
 #define NA(a) (int)(sizeof a / sizeof a[0])
 
@@ -1017,8 +1117,26 @@ static void settings_refresh(void)
     lv_label_set_text(set_val[S_ACCENT], LV_SYMBOL_STOP);
     lv_obj_set_style_text_color(set_val[S_ACCENT], lv_color_hex(cfg.accent), 0);
     lv_label_set_text(set_val[S_TERM], cfg.term_large ? "Large" : "Small");
+    if (cfg.sleep_secs <= 0) lv_label_set_text(set_val[S_SLEEP], "Never");
+    else if (cfg.sleep_secs < 60) lv_label_set_text_fmt(set_val[S_SLEEP], "%ds", cfg.sleep_secs);
+    else lv_label_set_text_fmt(set_val[S_SLEEP], "%dm", cfg.sleep_secs / 60);
+    lv_label_set_text(set_val[S_NETWORK], LV_SYMBOL_WIFI "  " LV_SYMBOL_RIGHT);
+    lv_label_set_text(set_val[S_BLUETOOTH], LV_SYMBOL_BLUETOOTH "  " LV_SYMBOL_RIGHT);
+    lv_label_set_text(set_val[S_DATETIME], LV_SYMBOL_RIGHT);
     lv_label_set_text_fmt(set_val[S_RESCAN], "%d apps", apps_count());
     lv_label_set_text(set_val[S_STOCK], "Switch");
+}
+
+/* Run a bundled terminal helper (network / Bluetooth / clock config). */
+static void run_tool(const char *title, const char *cmd)
+{
+    app_t a;
+    memset(&a, 0, sizeof a);
+    snprintf(a.id, sizeof a.id, "pageros-tool");
+    snprintf(a.name, sizeof a.name, "%s", title);
+    snprintf(a.exec, sizeof a.exec, "%s", cmd);
+    a.terminal = true;
+    launch(&a);
 }
 
 /* Hand over to the stock M5 launcher (pageros-switch stops PagerOS itself).
@@ -1062,6 +1180,19 @@ static void settings_change(int row, int dir)
     } else if (row == S_TERM) {
         cfg.term_large = !cfg.term_large;
         term_set_large(cfg.term_large);
+    } else if (row == S_SLEEP) {
+        int cur = 0;
+        for (int i = 0; i < NA(SLEEP_CHOICES); i++) if (SLEEP_CHOICES[i] == cfg.sleep_secs) cur = i;
+        cfg.sleep_secs = SLEEP_CHOICES[(cur + dir + NA(SLEEP_CHOICES)) % NA(SLEEP_CHOICES)];
+    } else if (row == S_NETWORK) {
+        run_tool("Network", "pager-netctl || { echo 'pager-netctl not installed'; sleep 3; }");
+        return;
+    } else if (row == S_BLUETOOTH) {
+        run_tool("Bluetooth", "pager-btctl || { echo 'pager-btctl not installed'; sleep 3; }");
+        return;
+    } else if (row == S_DATETIME) {
+        run_tool("Date & Time", "pager-timectl || { echo 'pager-timectl not installed'; sleep 3; }");
+        return;
     } else if (row == S_RESCAN) {
         apps_scan();
         layout_load();
@@ -1106,7 +1237,8 @@ static void settings_create(void)
     lv_obj_set_style_pad_ver(list, 5, 0);
     lv_obj_set_style_pad_hor(list, 8, 0);   /* room for the focus outline */
     lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
-    static const char *names[S_N] = { "Layout", "Wallpaper", "Status bar", "Accent colour", "Terminal text", "Rescan apps", "Stock M5 launcher", "Back" };
+    static const char *names[S_N] = { "Layout", "Wallpaper", "Status bar", "Accent colour", "Terminal text",
+        "Screen sleep", "Network", "Bluetooth", "Date & time", "Rescan apps", "Stock M5 launcher", "Back" };
     for (int i = 0; i < S_N; i++) {
         lv_obj_t *row = plain(list);
         lv_obj_add_style(row, &st_glass, 0);
@@ -1150,8 +1282,26 @@ static void status_tick(lv_timer_t *t)
         : s.battery >= 30 ? LV_SYMBOL_BATTERY_2 : s.battery >= 10 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
     char bat[24] = "";
     if (s.battery >= 0) snprintf(bat, sizeof bat, "%s %d%%", bsym, s.battery);
-    lv_label_set_text_fmt(bar_right, "%s  %s", s.wifi >= 0 ? LV_SYMBOL_WIFI : "", bat);
+    char bell[24] = "";
+    int un = notify_unread();
+    if (un > 0) snprintf(bell, sizeof bell, LV_SYMBOL_BELL " %d  ", un);
+    lv_label_set_text_fmt(bar_right, "%s%s  %s", bell, s.wifi >= 0 ? LV_SYMBOL_WIFI : "", bat);
     lv_obj_align_to(bar_right, bar_time, LV_ALIGN_OUT_LEFT_MID, -8, 0);
+
+    /* Low battery: one notification per discharge below 15%. */
+    static bool warned_low;
+    if (s.battery >= 0 && !s.charging && s.battery <= 15) {
+        if (!warned_low) { notify_add("Battery low", "Charge soon", NULL); warned_low = true; }
+    } else if (s.battery > 20 || s.charging) warned_low = false;
+}
+
+static void notify_poll_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (!notify_poll()) return;
+    char m[64];
+    lv_snprintf(m, sizeof m, LV_SYMBOL_BELL " %d new  \xE2\x80\xA2  hold Tab to open", notify_unread());
+    ui_ticker_set(m);
 }
 
 /* ---- init ------------------------------------------------------------ */
@@ -1232,9 +1382,13 @@ void ui_init(void)
     view_create();
     settings_create();
 
+    notify_init();
+    setenv("PAGER_NOTIFY_DIR", notify_spool_dir(), 1);  /* apps inherit it on fork */
+
     lv_label_set_text(ticker_l, TICKER_HINTS);
     status_tick(NULL);
     lv_timer_create(status_tick, 1000, NULL);
+    lv_timer_create(notify_poll_cb, 1000, NULL);
     brand_splash();
 }
 

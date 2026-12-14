@@ -199,3 +199,27 @@ bool sys_mute_toggle(void)
 }
 
 bool sys_muted(void) { return g_sim ? sim_mute : g_muted; }
+
+/* Sleep: cut the backlight. Uses bl_power (0 on / 4 off) if present, else drops
+ * brightness to 0; unblanking restores the saved level. */
+void sys_display_blank(bool off)
+{
+    static int saved = -1;
+    if (g_sim || !bl_dir[0]) return;
+    char p[300];
+    snprintf(p, sizeof p, "%s/bl_power", bl_dir);
+    FILE *f = fopen(p, "r");
+    if (f) {          /* preferred: a real power switch, keeps brightness intact */
+        fclose(f);
+        write_int(p, off ? 4 : 0);   /* 4 = FB_BLANK_POWERDOWN */
+        return;
+    }
+    snprintf(p, sizeof p, "%s/brightness", bl_dir);
+    if (off) {
+        if (saved < 0) saved = read_int(p, bl_max);
+        write_int(p, 0);
+    } else if (saved >= 0) {
+        write_int(p, saved);
+        saved = -1;
+    }
+}

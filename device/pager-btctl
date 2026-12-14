@@ -1,0 +1,79 @@
+#!/bin/sh
+# PagerOS Bluetooth settings (terminal). Scan, pair, connect and manage devices
+# via bluetoothctl. Opened from Settings > Bluetooth.
+set -u
+
+pause() { printf '\n[ Enter to continue ]'; read -r _ || true; }
+
+if ! command -v bluetoothctl >/dev/null 2>&1; then
+  echo "bluetoothctl (bluez) is not installed."
+  echo "Install it with:  sudo apt install bluez"
+  pause; exit 1
+fi
+
+BTC() { bluetoothctl "$@" 2>/dev/null; }
+
+power_on() { BTC power on >/dev/null 2>&1; BTC agent on >/dev/null 2>&1; BTC default-agent >/dev/null 2>&1; }
+
+list_devices() {   # $1 = "Paired" or "" (all known)
+  if [ "${1:-}" = paired ]; then BTC devices Paired; else BTC devices; fi \
+    | sed -n 's/^Device \([0-9A-F:]\{17\}\) \(.*\)$/\1\t\2/p'
+}
+
+pick_mac() {   # prints the chosen MAC on stdout; feeds the device list on fd given as $1 arg lines
+  i=0; OLDIFS=$IFS; IFS='
+'
+  set --
+  for line in $(cat); do
+    i=$((i+1)); set -- "$@" "$line"
+    mac=$(printf '%s' "$line" | cut -f1); name=$(printf '%s' "$line" | cut -f2)
+    printf '%2d) %-20s %s\n' "$i" "$name" "$mac" >&2
+  done
+  IFS=$OLDIFS
+  [ "$i" -eq 0 ] && { echo "" ; return 1; }
+  printf 'Pick a number (Enter to cancel): ' >&2; read -r n || return 1
+  [ -z "${n:-}" ] && return 1
+  case "$n" in *[!0-9]*) return 1;; esac
+  [ "$n" -ge 1 ] && [ "$n" -le "$i" ] || return 1
+  sel=$(eval "printf '%s' \"\${$n}\""); printf '%s' "$sel" | cut -f1
+}
+
+scan_pair() {
+  power_on
+  echo "Scanning 10s..."
+  BTC --timeout 10 scan on >/dev/null 2>&1
+  echo "Discovered devices:"
+  mac=$(list_devices | pick_mac) || { echo "Cancelled."; return; }
+  [ -z "$mac" ] && { echo "Nothing to pick."; return; }
+  echo "Pairing $mac ..."
+  BTC pair "$mac";  BTC trust "$mac" >/dev/null 2>&1
+  echo "Connecting ..."
+  BTC connect "$mac"
+}
+
+while :; do
+  clear 2>/dev/null
+  echo "=== PagerOS Bluetooth ==="
+  echo "Controller: $(BTC show | awk -F': ' '/Powered/{print "powered "$2}' | head -1)"
+  echo
+  echo "Paired devices:"
+  list_devices paired | sed 's/^/  /' | sed 's/\t/  /'
+  echo
+  echo "1) Scan & pair a new device"
+  echo "2) Connect a paired device"
+  echo "3) Disconnect a device"
+  echo "4) Remove (unpair) a device"
+  echo "5) Power on/off"
+  echo "q) Quit"
+  printf '> '; read -r c || break
+  case "$c" in
+    1) scan_pair; pause ;;
+    2) mac=$(list_devices paired | pick_mac) && [ -n "$mac" ] && BTC connect "$mac"; pause ;;
+    3) mac=$(list_devices paired | pick_mac) && [ -n "$mac" ] && BTC disconnect "$mac"; pause ;;
+    4) mac=$(list_devices paired | pick_mac) && [ -n "$mac" ] && BTC remove "$mac"; pause ;;
+    5) p=$(BTC show | awk -F': ' '/Powered/{print $2; exit}')
+       if [ "$p" = yes ]; then BTC power off >/dev/null 2>&1; else power_on; fi; pause ;;
+    q|Q|"") break ;;
+    *) ;;
+  esac
+done

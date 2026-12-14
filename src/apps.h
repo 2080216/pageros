@@ -33,6 +33,9 @@ void apps_set_accent(uint32_t rgb);
 char apps_m5_symbol(int code);
 /* Ask the running app to quit (SIGTERM, then SIGKILL after 3 s). */
 void apps_stop(void);
+/* Freeze / resume the running app (SIGSTOP / SIGCONT). Returns true if now paused. */
+bool apps_pause_toggle(void);
+bool apps_paused(void);
 void apps_forward_key(int code, int value, int mods);
 
 #endif

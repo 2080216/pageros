@@ -18,6 +18,7 @@
 #define MOD_ALT   0x02
 #define MOD_SHIFT 0x04
 #define MOD_FN    0x08
+#define MOD_LONG  0x10   /* synthetic: set when a key was held long enough to be a long-press */
 
 typedef enum { BACKEND_DEVICE, BACKEND_SDL } backend_t;
 

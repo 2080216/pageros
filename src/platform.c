@@ -168,18 +168,9 @@ static int mod_bit(int code)
     }
 }
 
-/* One raw key event from either backend. value: 0 up, 1 down, 2 repeat. */
-static void handle_key(int code, int value)
+/* Deliver a key the normal way (to a terminal app while suspended, else LVGL). */
+static void deliver_key(int code, int value)
 {
-    int mb = mod_bit(code);
-    if (mb) {
-        if (value) g_mods |= mb; else g_mods &= ~mb;
-        return;
-    }
-    if (value) {
-        g_last_input = lv_tick_get();
-        if (g_hotkey && g_hotkey(code, g_mods)) return;
-    }
     if (g_suspended || g_capture) {
         if (g_raw) g_raw(code, value, g_mods);
         return;
@@ -188,6 +179,78 @@ static void handle_key(int code, int value)
     if (!k) return;
     if (value == 2) { kq_push(k, false); kq_push(k, true); } /* repeat = new press */
     else kq_push(k, value != 0);
+}
+
+/* Long-press gestures. A few bare keys (no modifiers) are held back briefly:
+ * released quickly they act normally, held past LONGPRESS_MS they fire a
+ * long-press hotkey instead. Esc/Tab are gestures on the launcher (go home /
+ * notifications); Q/S are gestures while an app runs (quit / pause), so neither
+ * set steals keys from the other context. */
+#define LONGPRESS_MS 450
+static int pend_code;            /* 0 = nothing pending */
+static uint32_t pend_tick;
+static int pend_state;           /* 1 waiting, 2 fired (swallow), 3 promoted (acting as held key) */
+
+static bool is_deferred_key(int code)
+{
+    bool app = g_suspended || g_capture;
+    if (code == KEY_ESC || code == KEY_TAB) return !app;
+    if (code == KEY_Q || code == KEY_S) return app;
+    return false;
+}
+
+static void longpress_check(void)
+{
+    if (pend_state != 1) return;
+    if ((uint32_t)(lv_tick_get() - pend_tick) < LONGPRESS_MS) return;
+    if (g_hotkey && g_hotkey(pend_code, g_mods | MOD_LONG)) pend_state = 2;
+    else { deliver_key(pend_code, 1); pend_state = 3; }   /* no handler: behave as a held key */
+}
+
+/* One raw key event from either backend. value: 0 up, 1 down, 2 repeat. */
+static void handle_key(int code, int value)
+{
+    int mb = mod_bit(code);
+    if (mb) {
+        if (value) g_mods |= mb; else g_mods &= ~mb;
+        return;
+    }
+    if (value) g_last_input = lv_tick_get();
+
+    /* A pending long-press key's own follow-up events. */
+    if (pend_state && code == pend_code) {
+        if (value == 2) { longpress_check(); return; }
+        if (value == 0) {
+            if (pend_state == 1) {               /* quick tap: act normally now */
+                if (!(g_hotkey && g_hotkey(pend_code, g_mods))) {
+                    deliver_key(pend_code, 1);
+                    deliver_key(pend_code, 0);
+                }
+            } else if (pend_state == 3) {
+                deliver_key(pend_code, 0);         /* release the promoted key */
+            }                                      /* state 2 fired: swallow */
+            pend_state = 0; pend_code = 0;
+        }
+        return;
+    }
+
+    /* A different key arrived while one was pending: flush it as a quick tap. */
+    if (pend_state == 1) {
+        deliver_key(pend_code, 1);
+        deliver_key(pend_code, 0);
+        pend_state = 0; pend_code = 0;
+    }
+
+    /* Start holding a bare gesture key back. */
+    if (value == 1 && g_mods == 0 && pend_state == 0 && is_deferred_key(code)) {
+        pend_code = code; pend_tick = lv_tick_get(); pend_state = 1;
+        return;
+    }
+
+    if (value) {
+        if (g_hotkey && g_hotkey(code, g_mods)) return;
+    }
+    deliver_key(code, value);
 }
 
 /* Feed a key as if typed (test scripts). */
@@ -247,6 +310,7 @@ static void evdev_open_all(void)
 
 void platform_poll_input(void)
 {
+    longpress_check();   /* fire held gestures even if autorepeat is off */
     if (g_backend != BACKEND_DEVICE) return;
     struct input_event ev[32];
     for (int i = 0; i < kbd_n; i++) {

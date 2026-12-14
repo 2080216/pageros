@@ -23,4 +23,7 @@ int sys_volume_step(int step);
 bool sys_mute_toggle(void);   /* returns true when now muted */
 bool sys_muted(void);
 
+/* Blank / unblank the panel for sleep (backlight off, brightness restored). */
+void sys_display_blank(bool off);
+
 #endif
