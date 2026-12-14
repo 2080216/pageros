@@ -109,6 +109,23 @@ static bool parse_desktop(const char *path, const char *appdir, app_t *a)
     if (hidden || !is_app || !a->name[0] || !a->exec[0]) return false;
     strip_field_codes(a->exec);
 
+    /* APPLaunch allows a relative Exec (e.g. "bin/run-zerosdr"), resolved against
+     * the folder above applications/. PagerOS runs apps from $HOME, so make such
+     * a command absolute. Only touch the command word, and only if it has a path
+     * (a bare name like "kismet-kt" stays on PATH). */
+    if (a->exec[0] != '/') {
+        size_t tl = strcspn(a->exec, " \t");
+        if (memchr(a->exec, '/', tl)) {
+            char base[300];
+            snprintf(base, sizeof base, "%s", appdir);
+            char *slash = strrchr(base, '/');
+            if (slash) *slash = 0;                 /* .../applications -> ... */
+            char full[800];
+            snprintf(full, sizeof full, "%s/%s", base, a->exec);
+            snprintf(a->exec, sizeof a->exec, "%s", full);
+        }
+    }
+
     /* Icon: absolute path, or relative to the folder above applications/
      * (APPLaunch style: Icon=share/images/x.png). Named theme icons such as
      * "gh0st:terminal" have no file, so the tile draws a letter instead. */
