@@ -1,31 +1,227 @@
-#!/bin/sh
-# PagerOS Camera: a few seconds of live preview on the LCD, then a full-res
-# capture, using rpicam (libcamera). Saved to ~/Pictures. The stock camera_app
-# is built for a libcamera version this OS no longer ships, so PagerOS uses the
-# installed rpicam tools instead.
-set -u
+#!/usr/bin/env python3
+"""PagerOS Camera: a live viewfinder on the CardputerZero LCD.
 
-if ! command -v rpicam-still >/dev/null 2>&1; then
-  echo "rpicam-still not found (install rpicam-apps)."; sleep 3; exit 1
-fi
+rpicam's own DRM/EGL preview doesn't work on this MIPI-DBI panel, so this app
+streams MJPEG from rpicam-vid and paints the frames straight to the framebuffer
+(the same way KWDriving / Executive Recon draw). Space/Enter takes a photo into
+~/Pictures; q or Esc quits. Under PagerOS it first asks for the panel with the
+OSC 7700;screen handover, exactly like the other full-screen apps.
+"""
 
-DIR="${PAGER_PHOTO_DIR:-$HOME/Pictures}"
-mkdir -p "$DIR" 2>/dev/null || true
-out="$DIR/cam_$(date +%Y%m%d_%H%M%S).jpg"
+import io
+import os
+import select
+import signal
+import struct
+import subprocess
+import sys
+import time
 
-# Ask PagerOS to hand the panel over so the DRM/KMS preview can use it.
-[ -n "${PAGEROS:-}" ] && { printf '\033]7700;screen\007'; sleep 0.3; }
+W, H = 320, 170
+FBIOGET_VSCREENINFO = 0x4600
+FBIOGET_FSCREENINFO = 0x4602
+PHOTO_DIR = os.environ.get("PAGER_PHOTO_DIR") or os.path.expanduser("~/Pictures")
+ROT = int(os.environ.get("PAGER_CAM_ROT", "0"))            # 0/90/180/270 if mounted turned
+PREVIEW = os.environ.get("PAGER_CAM_PREVIEW", "320x240")   # rpicam-vid size
 
-echo "Live preview - capturing in a few seconds..."
-rpicam-still -t 4000 -o "$out" >/dev/null 2>&1
-rc=$?
+import fcntl
+import mmap
 
-if [ "$rc" -eq 0 ] && [ -s "$out" ]; then
-  base=$(basename "$out")
-  command -v pager-notify >/dev/null 2>&1 && pager-notify "Photo saved" "$base" camera
-  echo "Saved $out"
-else
-  command -v pager-notify >/dev/null 2>&1 && pager-notify "Camera failed" "rpicam error $rc" camera
-  echo "Camera failed (rc=$rc)"
-  sleep 3
-fi
+
+class FB:
+    def __init__(self):
+        dev = "/dev/fb_lcd" if os.path.exists("/dev/fb_lcd") else "/dev/fb0"
+        self.fd = os.open(dev, os.O_RDWR)
+        v = fcntl.ioctl(self.fd, FBIOGET_VSCREENINFO, bytes(160))
+        self.w, self.h = struct.unpack_from("II", v, 0)
+        self.bpp = struct.unpack_from("I", v, 24)[0]
+        self.roff = struct.unpack_from("II", v, 32)
+        self.goff = struct.unpack_from("II", v, 44)
+        self.boff = struct.unpack_from("II", v, 56)
+        f = fcntl.ioctl(self.fd, FBIOGET_FSCREENINFO, bytes(80))
+        self.stride = struct.unpack_from("I", f, 48)[0] or self.w * self.bpp // 8
+        self.mm = mmap.mmap(self.fd, self.stride * self.h, mmap.MAP_SHARED,
+                            mmap.PROT_READ | mmap.PROT_WRITE)
+
+    def blit(self, img):
+        import numpy as np
+        if img.size != (self.w, self.h):
+            img = img.resize((self.w, self.h))
+        a = np.asarray(img, dtype=np.uint32)
+        px = (((a[:, :, 0] >> (8 - self.roff[1])) << self.roff[0]) |
+              ((a[:, :, 1] >> (8 - self.goff[1])) << self.goff[0]) |
+              ((a[:, :, 2] >> (8 - self.boff[1])) << self.boff[0]))
+        px = px.astype("<u2" if self.bpp == 16 else "<u4")
+        bpr = self.w * px.itemsize
+        if self.stride == bpr:
+            self.mm.seek(0); self.mm.write(px.tobytes())
+        else:
+            for y in range(self.h):
+                self.mm.seek(y * self.stride); self.mm.write(px[y].tobytes())
+
+
+def notify(title, body):
+    try:
+        subprocess.run(["pager-notify", title, body, "camera"],
+                       timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def fit(img):
+    """Cover the panel: scale to fill W x H, centre-crop, apply rotation."""
+    if ROT:
+        img = img.rotate(-ROT, expand=True)
+    sw, sh = img.size
+    scale = max(W / sw, H / sh)
+    img = img.resize((max(1, int(sw * scale)), max(1, int(sh * scale))))
+    sw, sh = img.size
+    left, top = (sw - W) // 2, (sh - H) // 2
+    return img.crop((left, top, left + W, top + H))
+
+
+def screen(fb, lines, color=(235, 235, 235)):
+    from PIL import Image, ImageDraw, ImageFont
+    img = Image.new("RGB", (W, H), (0, 0, 0))
+    d = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", 18)
+    except OSError:
+        font = ImageFont.load_default()
+    y = H // 2 - len(lines) * 12
+    for ln in lines:
+        w = d.textlength(ln, font=font)
+        d.text(((W - w) / 2, y), ln, fill=color, font=font)
+        y += 24
+    fb.blit(img)
+
+
+def start_vid():
+    w, h = (PREVIEW.split("x") + ["240"])[:2]
+    return subprocess.Popen(
+        ["rpicam-vid", "-n", "--codec", "mjpeg", "--width", w, "--height", h,
+         "--framerate", "15", "--flush", "-t", "0", "-o", "-"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
+def capture_still(fb):
+    os.makedirs(PHOTO_DIR, exist_ok=True)
+    out = os.path.join(PHOTO_DIR, "cam_%s.jpg" % time.strftime("%Y%m%d_%H%M%S"))
+    screen(fb, ["Saving..."])
+    r = subprocess.run(["rpicam-still", "-n", "-t", "800", "-o", out],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 0:
+        try:
+            from PIL import Image
+            fb.blit(fit(Image.open(out).convert("RGB")))
+            time.sleep(1.3)
+        except Exception:
+            pass
+        notify("Photo saved", os.path.basename(out))
+        return out
+    notify("Camera failed", "capture error")
+    screen(fb, ["Capture failed"], (255, 90, 90)); time.sleep(1.5)
+    return None
+
+
+def extract_frame(buf):
+    """Return (last_complete_jpeg, remainder) from an MJPEG byte stream."""
+    e = buf.rfind(b"\xff\xd9")
+    if e == -1:
+        return None, buf
+    s = buf.rfind(b"\xff\xd8", 0, e)
+    if s == -1:
+        return None, buf[e + 2:]
+    return buf[s:e + 2], buf[e + 2:]
+
+
+def run():
+    import termios
+    import tty
+    from PIL import Image
+
+    if os.environ.get("PAGEROS"):
+        sys.stdout.write("\033]7700;screen\007")   # ask PagerOS for the panel
+        sys.stdout.flush()
+        time.sleep(0.3)
+
+    fb = FB()
+    screen(fb, ["Camera", "starting..."])
+
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    stopping = {"v": False}
+
+    def bye(*_):
+        raise SystemExit(0)
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, bye)
+
+    vid = start_vid()
+    buf = b""
+    try:
+        tty.setcbreak(fd)
+        while True:
+            rl, _, _ = select.select([vid.stdout, fd], [], [], 0.3)
+            if vid.stdout in rl:
+                try:
+                    chunk = os.read(vid.stdout.fileno(), 1 << 16)
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    if vid.poll() is not None:     # stream died: restart once
+                        vid = start_vid(); buf = b""; continue
+                else:
+                    buf += chunk
+                    if len(buf) > (1 << 21):        # don't let it grow unbounded
+                        buf = buf[-(1 << 20):]
+                    frame, buf = extract_frame(buf)
+                    if frame:
+                        try:
+                            fb.blit(fit(Image.open(io.BytesIO(frame)).convert("RGB")))
+                        except Exception:
+                            pass
+            if fd in rl:
+                ch = os.read(fd, 1)
+                if ch in (b" ", b"\r", b"\n"):       # shutter
+                    try:
+                        vid.terminate(); vid.wait(timeout=2)
+                    except Exception:
+                        pass
+                    capture_still(fb)
+                    vid = start_vid(); buf = b""
+                elif ch in (b"q", b"Q", b"\x1b"):     # quit
+                    break
+    finally:
+        try:
+            vid.terminate(); vid.wait(timeout=2)
+        except Exception:
+            try: vid.kill()
+            except Exception: pass
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def main():
+    try:
+        run()
+    except SystemExit:
+        pass
+    except Exception as e:
+        # Never leave a broken-looking panel: fall back to a plain capture.
+        try:
+            os.makedirs(PHOTO_DIR, exist_ok=True)
+            out = os.path.join(PHOTO_DIR, "cam_%s.jpg" % time.strftime("%Y%m%d_%H%M%S"))
+            subprocess.run(["rpicam-still", "-n", "-t", "1200", "-o", out],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if os.path.exists(out):
+                notify("Photo saved", os.path.basename(out))
+                print("Saved", out)
+            else:
+                print("Camera error:", e)
+        except Exception:
+            print("Camera error:", e)
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()
